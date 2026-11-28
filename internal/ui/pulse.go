@@ -44,6 +44,7 @@ type pulse struct {
 	turnEnd   time.Time            // latest finished turn
 	last      time.Time            // latest entry
 	tool      string               // latest tool call, e.g. "Edit sessions.go"
+	hook      *hookRecord          // the orch-state hook's record, nil without one
 }
 
 func (p pulse) clone() pulse {
@@ -98,7 +99,9 @@ type pulseMsg map[string]pulse
 // scanPulses tails the transcripts of the live sessions in ps and returns their updated pulses.
 func scanPulses(ps map[string]pulse) tea.Cmd {
 	return func() tea.Msg {
+		dir, stale := orchSessionsDir(), staleAfter()
 		for id, p := range ps {
+			p.hook = readHookRecord(dir, id, stale)
 			if p.path == "" {
 				p.path = transcriptPath(id)
 			}
@@ -455,6 +458,20 @@ func (a *App) busy(id string) bool {
 func (a *App) liveBadge(id string, kids int) (glyph string, st int, tail string) {
 	s, n, since, stalled := a.liveOf(id, kids)
 	ago := age(since)
+	if h := a.pulses[id].hook; h != nil {
+		glyph, st, tail = a.liveBadgeOf(s, n, ago, stalled)
+		switch hookState(a.herdr[id].Status, h, time.Now()) {
+		case "usage-limit":
+			glyph, st, tail = icBlocked, stErr, "limit "+age(h.at)
+		case "working-stale":
+			glyph, st, tail = icWorking, stErr, "stale "+age(h.at)
+		}
+		return glyph, st, tail + " " + h.ctxLabel()
+	}
+	return a.liveBadgeOf(s, n, ago, stalled)
+}
+
+func (a *App) liveBadgeOf(s liveState, n int, ago string, stalled bool) (glyph string, st int, tail string) {
 	switch s {
 	case lsWorking:
 		return icWorking, stWarn, ago
@@ -478,16 +495,24 @@ func (a *App) pulseHeader() string {
 	if len(a.herdr) == 0 {
 		return ""
 	}
-	var working, blocked, bg, spawn int
+	var working, blocked, bg, spawn, limited, stale int
 	var quiet time.Time
-	for id := range a.herdr {
+	for id, p := range a.herdr {
+		hs := hookState(p.Status, a.pulses[id].hook, time.Now())
+		switch hs {
+		case "usage-limit":
+			limited++
+		case "working-stale":
+			stale++
+		}
 		b, s, _, _, _ := a.pulses[id].counts()
 		bg, spawn = bg+b, spawn+s
 		st, _, since, _ := a.liveOf(id, 0)
-		switch st {
-		case lsWorking:
+		switch {
+		case hs == "working-stale":
+		case st == lsWorking:
 			working++
-		case lsBlocked:
+		case st == lsBlocked:
 			blocked++
 		}
 		if st == lsIdle || st == lsBlocked {
@@ -495,7 +520,7 @@ func (a *App) pulseHeader() string {
 		}
 	}
 	var parts []string
-	if working == 0 && bg == 0 && spawn == 0 {
+	if working == 0 && stale == 0 && bg == 0 && spawn == 0 {
 		parts = append(parts, sOK.Render(icIdle+" all idle "+age(quiet)))
 	} else {
 		if working > 0 {
@@ -514,6 +539,12 @@ func (a *App) pulseHeader() string {
 	}
 	if blocked > 0 {
 		parts = append(parts, sErr.Render(fmt.Sprintf(icBlocked+" %d blocked", blocked)))
+	}
+	if stale > 0 {
+		parts = append(parts, sErr.Render(fmt.Sprintf("%d stale", stale)))
+	}
+	if limited > 0 {
+		parts = append(parts, sErr.Render(fmt.Sprintf("%d at usage limit", limited)))
 	}
 	return strings.Join(parts, sDim.Render(" · "))
 }
