@@ -9,6 +9,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	tea "charm.land/bubbletea/v2"
 	"charm.land/glamour/v2"
@@ -350,6 +351,15 @@ func sessionsBody(a *App, is *bd.Issue) string {
 			where = cellStyles[st](glyph+" "+tail) + "  " + p.WSLabel + " / " + p.Title + sDim.Render("  pane "+p.Pane)
 			if t := a.pulses[ss.id].tool; t != "" {
 				where += sDim.Render("  last: " + t)
+			}
+			if h := a.pulses[ss.id].hook; h != nil {
+				where += sDim.Render("  ctx " + h.ctxLabel())
+				switch hookState(p.Status, h, time.Now()) {
+				case "usage-limit":
+					where += "\n           " + sErr.Render("USAGE-LIMIT: "+h.limitNote(time.Now()))
+				case "working-stale":
+					where += "\n           " + sErr.Render("WORKING-STALE: "+h.staleNote(time.Now()))
+				}
 			}
 		}
 		fmt.Fprintf(&b, " %s  %s\n", ss.id[:min(8, len(ss.id))], where)
