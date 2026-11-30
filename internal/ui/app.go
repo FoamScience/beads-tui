@@ -32,7 +32,11 @@ type (
 		err error
 		gen int
 	}
-	tickMsg      time.Time
+	tickMsg  time.Time
+	stampMsg struct {
+		stamp string
+		err   error
+	}
 	writeDoneMsg struct {
 		desc string
 		err  error
@@ -92,6 +96,7 @@ type App struct {
 	gen      int        // id of the newest load; older results are dropped
 	retryAt  time.Time
 	loading  bool
+	polling  bool // a change-stamp poll is in flight
 	pending  int
 	lastLoad time.Time
 	loadErr  error
@@ -232,13 +237,29 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			cmds = append(cmds, a.herdrPoll())
 		}
 		if !a.loading && a.pending == 0 {
-			retry := a.loadErr != nil && time.Now().After(a.retryAt)
-			changed := a.loadErr == nil && time.Since(a.lastLoad) > loadGap && a.client.ChangeStamp() != a.stamp
-			if retry || changed {
+			switch {
+			case a.loadErr != nil && time.Now().After(a.retryAt):
 				cmds = append(cmds, a.refresh())
+			case a.loadErr == nil && !a.polling && time.Since(a.lastLoad) > loadGap:
+				a.polling = true
+				c := a.client
+				cmds = append(cmds, func() tea.Msg {
+					s, err := c.ChangeStamp()
+					return stampMsg{s, err}
+				})
 			}
 		}
 		return a, tea.Batch(cmds...)
+	case stampMsg:
+		a.polling = false
+		if msg.err != nil {
+			a.loadErr, a.retryAt = msg.err, time.Now().Add(5*time.Second)
+			return a, nil
+		}
+		if msg.stamp != a.stamp && !a.loading && a.pending == 0 {
+			return a, a.refresh()
+		}
+		return a, nil
 	case writeDoneMsg:
 		a.pending--
 		if msg.err != nil {
@@ -251,7 +272,11 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		a.flashAt = time.Now()
 		if a.pending == 0 {
-			return a, a.load()
+			// a failed write leaves its optimistic change in place, and only a full read reverts it
+			if msg.err != nil {
+				return a, a.load()
+			}
+			return a, a.refresh()
 		}
 		return a, nil
 	case herdrMsg:

@@ -99,7 +99,12 @@ func (e *Engine) Step() Report {
 		e.st.Allow = a
 	}
 	r.Allow = e.st.Allow
-	if s := e.c.ChangeStamp(); e.snap == nil || s != e.stamp {
+	s, err := e.c.ChangeStamp()
+	if err != nil {
+		r.Err = err
+		return r
+	}
+	if e.snap == nil || s != e.stamp {
 		issues, err := e.c.List()
 		if err != nil {
 			r.Err = err
