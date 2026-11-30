@@ -162,11 +162,12 @@ Writes are optimistic: the row updates at once, and a failed command reverts it 
 
 ## Data and refresh
 
-- One full snapshot (`bd list --json --all --limit 0 --include-ephemeral --include-gates`) held in memory; views are filters over it, except for wisps and gates, which only the Workflows tab lists (see 7 Workflows). Each bd call costs 2 to 7 s on this machine (opening the embedded Dolt DB dominates, so incremental queries are no cheaper).
+- Reads go over SQL to the dolt sql-server bd runs on (bd server mode), resolved like bd from `BEADS_DIR`: `metadata.json`, then the port from `BEADS_DOLT_SERVER_PORT`, `dolt-server.port` or `config.yaml` `dolt.port`. bt does not read an embedded-mode DB. Writes, formulas and molecules still run bd subcommands: bd's write path (content hashes, row ids, events, `is_blocked`, the Dolt commit) stays bd's.
+- One full snapshot, bd's own list query (`bd list --all --limit 0 --include-ephemeral --include-gates`, issues and wisps tables), held in memory; views are filters over it, except for wisps and gates, which only the Workflows tab lists (see 7 Workflows). A full read takes about 0.2 s on 5600 issues.
 - The last snapshot is cached in `~/.cache/bt/`, so bt draws in about 0.25 s and refreshes in the background.
-- Change detection reads the Dolt manifest once a second and reloads only when its contents change. Its mtime cannot be used: read-only bd calls rewrite the file. A full reload also runs every 2 minutes; a failed load retries after 5 s.
+- Change detection polls `DOLT_HASHOF_DB()` (the working set hash, which every write moves) once a second, at most every 10 s after a load. A reload reads only the issues whose rows changed in `DOLT_DIFF` between the last read HEAD and the working set (issues, labels, edges both ways, comments, and their wisp tables), and drops the ones no longer listed, so deletions show without a full read. A HEAD that cannot be diffed falls back to a full read; a failed load retries after 5 s.
 - Loads carry a generation number, and a snapshot that arrives while a write is in flight is dropped, so optimistic edits never flicker back.
-- Comments load with `bd comments <id> --json` when the detail opens, and reload when the comment count changes.
+- Comments load over SQL when the detail opens, and reload when the comment count changes.
 - `S` runs `bd sync`; the header shows the time since the last sync.
 
 ## Stack

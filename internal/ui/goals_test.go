@@ -56,7 +56,7 @@ func goalsApp(t *testing.T) (*App, *goalsView) {
 	a := New(bd.Client{Dir: t.TempDir()})
 	a.state, a.host = defaultState(), "u-host"
 	a.Update(tea.WindowSizeMsg{Width: 140, Height: 40})
-	a.Update(snapshotMsg{issues: fixture(), gen: a.gen})
+	a.Update(snapshotMsg{Load: bd.Load{Issues: fixture(), Full: true}, gen: a.gen})
 	a.Update(tea.KeyPressMsg{Code: '@', Text: "@"})
 	v, ok := a.views[a.active].(*goalsView)
 	if !ok {

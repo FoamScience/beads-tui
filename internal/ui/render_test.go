@@ -36,7 +36,7 @@ func TestViewsFitTerminal(t *testing.T) {
 				a := New(bd.Client{Dir: t.TempDir()})
 				a.state, a.host = defaultState(), "u-host"
 				a.Update(tea.WindowSizeMsg{Width: size[0], Height: size[1]})
-				a.Update(snapshotMsg{issues: fixture()})
+				a.Update(snapshotMsg{Load: bd.Load{Issues: fixture(), Full: true}})
 				a.switchTo(tab)
 				if g, ok := a.views[tab].(*graphView); ok {
 					g.setRoot(a, a.snap.ByID["t-a.1"])
@@ -81,7 +81,7 @@ func TestReadyAndBlocked(t *testing.T) {
 func TestCloseParentOffersCascade(t *testing.T) {
 	a := New(bd.Client{Dir: t.TempDir()})
 	a.state = defaultState()
-	a.Update(snapshotMsg{issues: fixture(), gen: a.gen})
+	a.Update(snapshotMsg{Load: bd.Load{Issues: fixture(), Full: true}, gen: a.gen})
 	a.closeFlow([]*bd.Issue{a.snap.ByID["t-a"]})
 	if a.modal == nil || !strings.Contains(a.modal.title, "3 open descendant") {
 		t.Fatalf("want cascade picker, got %+v", a.modal)
@@ -101,7 +101,7 @@ func TestCloseParentOffersCascade(t *testing.T) {
 
 func TestNoteKeepsExistingNotes(t *testing.T) {
 	a := New(bd.Client{Dir: t.TempDir()})
-	a.Update(snapshotMsg{issues: fixture(), gen: a.gen})
+	a.Update(snapshotMsg{Load: bd.Load{Issues: fixture(), Full: true}, gen: a.gen})
 	a.override = a.snap.ByID["t-a.1"]
 	a.focusDetail = true
 	a.Update(tea.KeyPressMsg{Code: 'n', Text: "n"})
@@ -117,7 +117,7 @@ func TestNoteKeepsExistingNotes(t *testing.T) {
 func TestBulkEstimateCoversEveryMarkedIssue(t *testing.T) {
 	a := New(bd.Client{Dir: t.TempDir()})
 	a.state, a.host = defaultState(), "u-host"
-	a.Update(snapshotMsg{issues: fixture(), gen: a.gen})
+	a.Update(snapshotMsg{Load: bd.Load{Issues: fixture(), Full: true}, gen: a.gen})
 	a.marks = map[string]bool{"t-a.2": true, "t-a.3": true}
 	a.Update(tea.KeyPressMsg{Code: 'e', Text: "e"})
 	for _, r := range "45" {
@@ -137,7 +137,7 @@ func TestBulkEstimateCoversEveryMarkedIssue(t *testing.T) {
 func TestInboxAndAlerts(t *testing.T) {
 	a := New(bd.Client{Dir: t.TempDir()})
 	a.state, a.host = defaultState(), "u-host"
-	a.Update(snapshotMsg{issues: fixture(), gen: a.gen})
+	a.Update(snapshotMsg{Load: bd.Load{Issues: fixture(), Full: true}, gen: a.gen})
 	old := a.snap
 	next := fixture()
 	next[3].Labels = []string{"human", "machine:u-host"}            // t-a.3 flagged for the user, on this machine
@@ -165,7 +165,7 @@ func TestDetailLinksOpenChildrenAndGoBack(t *testing.T) {
 	a := New(bd.Client{Dir: t.TempDir()})
 	a.state, a.host = defaultState(), "u-host"
 	a.Update(tea.WindowSizeMsg{Width: 100, Height: 30})
-	a.Update(snapshotMsg{issues: fixture(), gen: a.gen})
+	a.Update(snapshotMsg{Load: bd.Load{Issues: fixture(), Full: true}, gen: a.gen})
 	a.override, a.focusDetail = a.snap.ByID["t-a"], true
 	a.render()
 	if got := a.detail.links; len(got) < 3 {
@@ -193,7 +193,7 @@ func TestBoardMovesCardsBetweenColumns(t *testing.T) {
 	a.state, a.host = defaultState(), "u-host"
 	a.state.Machine = allMachines
 	a.Update(tea.WindowSizeMsg{Width: 140, Height: 30})
-	a.Update(snapshotMsg{issues: fixture(), gen: a.gen})
+	a.Update(snapshotMsg{Load: bd.Load{Issues: fixture(), Full: true}, gen: a.gen})
 	a.active = a.viewIndex("Board")
 	b := a.views[a.active].(*kanbanView)
 	if is := b.Selected(); is == nil || is.ID != "t-a.1" {
@@ -217,7 +217,7 @@ func TestNowShowsLiveAgentForClaimedBead(t *testing.T) {
 	a.Update(tea.WindowSizeMsg{Width: 140, Height: 30})
 	issues := fixture()
 	issues[1].Metadata = []byte(`{"claude_session.aaaa_bbbb":"w1:p1"}`)
-	a.Update(snapshotMsg{issues: issues, gen: a.gen})
+	a.Update(snapshotMsg{Load: bd.Load{Issues: issues, Full: true}, gen: a.gen})
 	a.Update(herdrMsg{panes: map[string]agentPane{"aaaa-bbbb": {Pane: "w1:p1", Status: "working", Title: "tm-tests", WSLabel: "infra"}}})
 	if out := ansi.Strip(a.render()); !strings.Contains(out, icWorking+" tm-tests") {
 		t.Fatalf("Now row lacks the live agent:\n%s", out)
@@ -235,7 +235,7 @@ func TestInboxFollowsMachineFilter(t *testing.T) {
 	issues := fixture()
 	issues[3].Labels = []string{"human", "machine:u-host"}
 	issues[2].Labels = []string{"human", "machine:other"}
-	a.Update(snapshotMsg{issues: issues, gen: a.gen})
+	a.Update(snapshotMsg{Load: bd.Load{Issues: issues, Full: true}, gen: a.gen})
 	count := func() int {
 		n := 0
 		for _, r := range a.views[a.viewIndex("Inbox")].(*inboxView).rows {
@@ -255,7 +255,7 @@ func TestInboxFollowsMachineFilter(t *testing.T) {
 	}
 	issues[1].Labels = []string{"human"} // flagged without a machine: nobody's, so everyone's
 	a.state.Machine = ""
-	a.Update(snapshotMsg{issues: issues, gen: a.gen})
+	a.Update(snapshotMsg{Load: bd.Load{Issues: issues, Full: true}, gen: a.gen})
 	if count() != 2 {
 		t.Fatalf("unlabelled human bead hidden under this-machine filter: rows %d", count())
 	}
@@ -269,7 +269,7 @@ func TestEveryTabFollowsMachineFilter(t *testing.T) {
 		bd.Issue{ID: "t-o", Title: "Other machine epic", IssueType: "epic", Status: "open", Labels: []string{"machine:other"}, UpdatedAt: time.Now()},
 		bd.Issue{ID: "t-o.1", Parent: "t-o", Title: "Other machine task", IssueType: "task", Status: "in_progress", Labels: []string{"machine:other"}, UpdatedAt: time.Now().Add(-100 * time.Hour)},
 	)
-	a.Update(snapshotMsg{issues: issues, gen: a.gen})
+	a.Update(snapshotMsg{Load: bd.Load{Issues: issues, Full: true}, gen: a.gen})
 	for _, name := range []string{"Now", "Backlog", "Triage", "Activity", "Inbox", "Board"} {
 		v := a.views[a.viewIndex(name)]
 		var ids []string
@@ -319,7 +319,7 @@ func TestTriageHygieneFollowsMachineFilter(t *testing.T) {
 	a := New(bd.Client{Dir: t.TempDir()})
 	a.state, a.host = defaultState(), "u-host"
 	issues := append(fixture(), bd.Issue{ID: "t-o", Title: "Other", IssueType: "task", Status: "open", Labels: []string{"machine:other"}, UpdatedAt: time.Now()})
-	a.Update(snapshotMsg{issues: issues, gen: a.gen})
+	a.Update(snapshotMsg{Load: bd.Load{Issues: issues, Full: true}, gen: a.gen})
 	v := a.views[a.viewIndex("Triage")].(*triageView)
 	// the card block ends at the last bottom border
 	cardsOf := func(out string) string {
@@ -386,7 +386,7 @@ func TestLiveTabRendersLedger(t *testing.T) {
 		Description: "Tracks the campaign.\n\n= Current state =\n\n| Item | Value |\n|---|---|\n| Parametrized | 24 / 38 |\n\n= Log =\n\n2026-10-08: built\n2026-10-09: fixes landed\n",
 		Design:      "Rerun with `make campaign`.",
 	}, bd.Issue{ID: "t-m", Title: "Other machine ledger", Status: "pinned", Labels: []string{"live", "machine:other"}, UpdatedAt: time.Now()})
-	a.Update(snapshotMsg{issues: issues, gen: a.gen})
+	a.Update(snapshotMsg{Load: bd.Load{Issues: issues, Full: true}, gen: a.gen})
 	a.active = a.viewIndex("Live")
 	out := ansi.Strip(a.render())
 	for _, want := range []string{"Campaign ledger", "Current state", "Parametrized", "24 / 38", "Log (2)", "fixes landed", "Runbook", "1 live ledgers"} {
@@ -424,7 +424,7 @@ func TestLedgerLogRendersInlineMarkdown(t *testing.T) {
 		ID: "t-l", Title: "Ledger", Status: "pinned", Labels: []string{"live"}, UpdatedAt: time.Now(),
 		Description: "Tracks.\n\n= Current state =\n\n| Item | Value |\n|---|---|\n| Tool | `make run` on **main** |\n\n= Log =\n\n2026-10-09: ran `collect` on runs/<sim>_<attempt>/, **24/38** done\n",
 	})
-	a.Update(snapshotMsg{issues: issues, gen: a.gen})
+	a.Update(snapshotMsg{Load: bd.Load{Issues: issues, Full: true}, gen: a.gen})
 	a.active = a.viewIndex("Live")
 	out := strings.Join(strings.Fields(ansi.Strip(a.render())), " ") // inline code is drawn padded
 	for _, want := range []string{"ran collect on runs/<sim>_<attempt>/, 24/38 done", "make run on main"} {
@@ -441,7 +441,7 @@ func TestDetailCountsApplyToTheNextMotionOnly(t *testing.T) {
 	a := New(bd.Client{Dir: t.TempDir()})
 	a.state, a.host = defaultState(), "u-host"
 	a.Update(tea.WindowSizeMsg{Width: 100, Height: 40})
-	a.Update(snapshotMsg{issues: fixture(), gen: a.gen})
+	a.Update(snapshotMsg{Load: bd.Load{Issues: fixture(), Full: true}, gen: a.gen})
 	a.override, a.focusDetail = a.snap.ByID["t-a"], true
 	a.render()
 	press := func(ks ...string) {
@@ -464,7 +464,7 @@ func TestWheelScrollsPaneUnderPointerElseMovesSelection(t *testing.T) {
 	a.state, a.host = defaultState(), "u-host"
 	a.state.NowStatuses = []string{"open", "in_progress"}
 	a.Update(tea.WindowSizeMsg{Width: 160, Height: 15}) // split, short enough for the detail to scroll
-	a.Update(snapshotMsg{issues: fixture(), gen: a.gen})
+	a.Update(snapshotMsg{Load: bd.Load{Issues: fixture(), Full: true}, gen: a.gen})
 	a.render()
 	wheel := func(x int, b tea.MouseButton) {
 		a.Update(tea.MouseWheelMsg{X: x, Y: 5, Button: b})
@@ -489,7 +489,7 @@ func TestCtrlOTogglesMouseCapture(t *testing.T) {
 	a := New(bd.Client{Dir: t.TempDir()})
 	a.state, a.host = defaultState(), "u-host"
 	a.Update(tea.WindowSizeMsg{Width: 100, Height: 30})
-	a.Update(snapshotMsg{issues: fixture(), gen: a.gen})
+	a.Update(snapshotMsg{Load: bd.Load{Issues: fixture(), Full: true}, gen: a.gen})
 	if a.View().MouseMode != tea.MouseModeCellMotion {
 		t.Fatal("mouse should be captured by default")
 	}
@@ -508,7 +508,7 @@ func TestClickOnTabSwitchesView(t *testing.T) {
 		a := New(bd.Client{Dir: t.TempDir()})
 		a.state, a.host = defaultState(), "u-host"
 		a.Update(tea.WindowSizeMsg{Width: w, Height: 30})
-		a.Update(snapshotMsg{issues: fixture(), gen: a.gen})
+		a.Update(snapshotMsg{Load: bd.Load{Issues: fixture(), Full: true}, gen: a.gen})
 		head := ansi.Strip(a.header())
 		for i := len(a.views) - 1; i >= 0; i-- {
 			label := tabLabel(i, a.views[i])
@@ -532,7 +532,7 @@ func TestClickOnTabSwitchesView(t *testing.T) {
 	a := New(bd.Client{Dir: t.TempDir()})
 	a.state, a.host = defaultState(), "u-host"
 	a.Update(tea.WindowSizeMsg{Width: 160, Height: 30})
-	a.Update(snapshotMsg{issues: fixture(), gen: a.gen})
+	a.Update(snapshotMsg{Load: bd.Load{Issues: fixture(), Full: true}, gen: a.gen})
 	a.render()
 	a.Update(tea.WindowSizeMsg{Width: 40, Height: 10})
 	a.render()
@@ -549,7 +549,7 @@ func TestActivityShowsAgentProgress(t *testing.T) {
 	issues := fixture()
 	meta := []byte(`{"claude_session.aaaa_bbbb":"w1:p1"}`)
 	issues[1].Metadata, issues[2].Metadata, issues[4].Metadata = meta, meta, meta
-	a.Update(snapshotMsg{issues: issues, gen: a.gen})
+	a.Update(snapshotMsg{Load: bd.Load{Issues: issues, Full: true}, gen: a.gen})
 	a.active = a.viewIndex("Activity")
 	a.Update(herdrMsg{panes: map[string]agentPane{"aaaa-bbbb": {Pane: "w1:p1", Status: "working", Title: "tm-tests"}}})
 	if out := ansi.Strip(a.render()); !strings.Contains(out, "tm-tests  █") || !strings.Contains(out, "1/3") {
@@ -563,12 +563,12 @@ func TestActivityShowsAgentProgress(t *testing.T) {
 	for i := range issues {
 		issues[i].UpdatedAt = stale
 	}
-	a.Update(snapshotMsg{issues: issues, gen: a.gen})
+	a.Update(snapshotMsg{Load: bd.Load{Issues: issues, Full: true}, gen: a.gen})
 	if out := ansi.Strip(a.render()); !strings.Contains(out, icEnded+" aaaa-bbb") {
 		t.Fatalf("ended agent holding open beads dropped once stale:\n%s", out)
 	}
 	issues[1].Status, issues[2].Status = "closed", "closed"
-	a.Update(snapshotMsg{issues: issues, gen: a.gen})
+	a.Update(snapshotMsg{Load: bd.Load{Issues: issues, Full: true}, gen: a.gen})
 	if out := ansi.Strip(a.render()); strings.Contains(out, icEnded+" aaaa-bbb") {
 		t.Fatalf("stale agent with every bead closed still listed:\n%s", out)
 	}
@@ -587,7 +587,7 @@ func TestAgentStripPacksColumnsByWidth(t *testing.T) {
 		a := New(bd.Client{Dir: t.TempDir()})
 		a.state, a.host = defaultState(), "u-host"
 		a.Update(tea.WindowSizeMsg{Width: w, Height: 40})
-		a.Update(snapshotMsg{issues: issues, gen: a.gen})
+		a.Update(snapshotMsg{Load: bd.Load{Issues: issues, Full: true}, gen: a.gen})
 		a.Update(herdrMsg{panes: panes})
 		for _, l := range strings.Split(ansi.Strip(a.renderAgents(w, 36)), "\n") {
 			if strings.Contains(l, "agent-") {
@@ -625,7 +625,7 @@ func TestAgentStripGroupsBeadSessions(t *testing.T) {
 	a := New(bd.Client{Dir: t.TempDir()})
 	a.state, a.host = defaultState(), "u-host"
 	a.Update(tea.WindowSizeMsg{Width: 150, Height: 40})
-	a.Update(snapshotMsg{issues: issues, gen: a.gen})
+	a.Update(snapshotMsg{Load: bd.Load{Issues: issues, Full: true}, gen: a.gen})
 	a.Update(herdrMsg{panes: panes})
 	lines := strings.Split(ansi.Strip(a.renderAgents(150, 36)), "\n")
 	at := func(s string) int {
@@ -658,7 +658,7 @@ func TestGraphWrapsTitlesAndShowsSessions(t *testing.T) {
 	issues := fixture()
 	issues[1].Title = "Active child with a fairly long title that should wrap over several lines inside the box"
 	issues[1].Metadata = []byte(`{"claude_session.aaaa_bbbb":"p"}`)
-	a.Update(snapshotMsg{issues: issues, gen: a.gen})
+	a.Update(snapshotMsg{Load: bd.Load{Issues: issues, Full: true}, gen: a.gen})
 	a.Update(herdrMsg{panes: map[string]agentPane{"aaaa-bbbb": {Status: "working", Title: "tm-tests"}}})
 	a.active = a.viewIndex("Graph")
 	a.views[a.active].(*graphView).setRoot(a, a.snap.ByID["t-a.1"])
@@ -675,7 +675,7 @@ func TestMemoriesTabRenders(t *testing.T) {
 		a := New(bd.Client{Dir: t.TempDir()})
 		a.state, a.host = defaultState(), "u-host"
 		a.Update(tea.WindowSizeMsg{Width: size[0], Height: size[1]})
-		a.Update(snapshotMsg{issues: fixture()})
+		a.Update(snapshotMsg{Load: bd.Load{Issues: fixture(), Full: true}})
 		a.active = a.viewIndex("Memories")
 		a.Update(memDataMsg{mems: map[string]string{
 			"b-key":               "second memory",
@@ -711,7 +711,7 @@ func TestEpicBarsShareAColumn(t *testing.T) {
 	for i := range 12 {
 		issues = append(issues, bd.Issue{ID: fmt.Sprintf("t-z.%d", i+1), Parent: "t-z", Title: "kid", IssueType: "task", Status: "in_progress", UpdatedAt: time.Now()})
 	}
-	a.Update(snapshotMsg{issues: issues, gen: a.gen})
+	a.Update(snapshotMsg{Load: bd.Load{Issues: issues, Full: true}, gen: a.gen})
 	cols := map[int]bool{}
 	for _, l := range strings.Split(ansi.Strip(a.render()), "\n") {
 		if i := strings.Index(l, "▰"); i >= 0 || strings.Contains(l, "▱") {
@@ -742,7 +742,7 @@ func TestWorkflowsFromSnapshot(t *testing.T) {
 		bd.Issue{ID: "t-wisp-2", Parent: "t-wisp-1", Title: "wisp step", IssueType: "task", Status: "closed", Ephemeral: true, UpdatedAt: now},
 		bd.Issue{ID: "t-wisp-8", Parent: "t-wisp-gone", Title: "step of a squashed wisp", IssueType: "task", Status: "open", Ephemeral: true, UpdatedAt: now},
 	)
-	a.Update(snapshotMsg{issues: issues, gen: a.gen})
+	a.Update(snapshotMsg{Load: bd.Load{Issues: issues, Full: true}, gen: a.gen})
 	a.switchTo(a.viewIndex("Workflows"))
 	v := a.views[a.active].(*workflowsView)
 	if out := ansi.Strip(a.render()); strings.Contains(out, "formulas ·") || !strings.Contains(out, "loading formulas") {
@@ -798,7 +798,7 @@ func TestWispsStayOutOfOtherViews(t *testing.T) {
 		bd.Issue{ID: "t-wisp-2", Parent: "t-wisp-1", Title: "ready wisp step", IssueType: "task", Status: "open", Priority: 1, Ephemeral: true, UpdatedAt: old},
 		bd.Issue{ID: "t-wisp-3", Parent: "t-wisp-1", Title: "running wisp step", IssueType: "task", Status: "in_progress", Ephemeral: true, UpdatedAt: old},
 	)
-	a.Update(snapshotMsg{issues: issues, gen: a.gen})
+	a.Update(snapshotMsg{Load: bd.Load{Issues: issues, Full: true}, gen: a.gen})
 	if a.snap.ByID["t-wisp-2"] != nil || len(a.snap.Ephemeral.Issues) != 3 {
 		t.Fatalf("wisps not split out of the snapshot: %d ephemeral", len(a.snap.Ephemeral.Issues))
 	}
@@ -843,7 +843,7 @@ func TestFormulaVarsAlignAndScroll(t *testing.T) {
 	a := New(bd.Client{Dir: t.TempDir()})
 	a.state, a.host = defaultState(), "u-host"
 	a.Update(tea.WindowSizeMsg{Width: 120, Height: 30})
-	a.Update(snapshotMsg{issues: fixture(), gen: a.gen})
+	a.Update(snapshotMsg{Load: bd.Load{Issues: fixture(), Full: true}, gen: a.gen})
 	f := &bd.Formula{Name: "big", Description: strings.Repeat("long description ", 80), Vars: map[string]bd.FormulaVar{}}
 	for i := range 16 {
 		f.Vars[fmt.Sprintf("v%s", strings.Repeat("x", i))] = bd.FormulaVar{Description: strings.Repeat("words ", 25), Required: i == 0, Default: map[bool]string{true: "int"}[i%3 == 1]}
@@ -899,7 +899,7 @@ func TestFormulaVarsAlignAndScroll(t *testing.T) {
 
 func TestGraphDownLeavesSingleNodeLayer(t *testing.T) {
 	a := New(bd.Client{Dir: t.TempDir()})
-	a.Update(snapshotMsg{issues: fixture(), gen: a.gen})
+	a.Update(snapshotMsg{Load: bd.Load{Issues: fixture(), Full: true}, gen: a.gen})
 	f := bd.Formula{Name: "f", Steps: []bd.FormulaStep{{ID: "plan"}, {ID: "x", Needs: []string{"plan"}}, {ID: "y", Needs: []string{"plan"}}}}
 	g := newGraph()
 	g.fixed, g.rootID, g.showClosed = f.Snapshot(), "f", true

@@ -27,7 +27,7 @@ func TestFormulaConvertAndSeed(t *testing.T) {
 	a := New(bd.Client{Dir: t.TempDir()})
 	a.state, a.host = defaultState(), "u-host"
 	a.Update(tea.WindowSizeMsg{Width: 140, Height: 30})
-	a.Update(snapshotMsg{issues: fixture(), gen: a.gen})
+	a.Update(snapshotMsg{Load: bd.Load{Issues: fixture(), Full: true}, gen: a.gen})
 	a.switchTo(a.viewIndex("Workflows"))
 	v := a.views[a.active].(*workflowsView)
 	v.Msg(a, molDataMsg{formulas: []bd.FormulaSummary{

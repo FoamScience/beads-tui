@@ -28,12 +28,9 @@ type View interface {
 
 type (
 	snapshotMsg struct {
-		issues  []bd.Issue
-		err     error
-		gen     int
-		stamp   string
-		full    bool      // issues is the whole DB, not the rows updated since the last load
-		started time.Time // when the read began; the next delta starts from here
+		bd.Load
+		err error
+		gen int
 	}
 	tickMsg      time.Time
 	writeDoneMsg struct {
@@ -50,9 +47,7 @@ const (
 	splitMinWidth = 140
 	minW, minH    = 60, 15
 	changedFor    = 90 * time.Second
-	fullReload    = 15 * time.Minute // deltas miss deletions, so a full list runs this often
 	loadGap       = 10 * time.Second // between a load's end and the next one a DB change starts
-	deltaOverlap  = time.Minute      // a delta reaches back this far before the last load's start
 )
 
 type App struct {
@@ -92,14 +87,13 @@ type App struct {
 	changed      map[string]time.Time
 
 	issues   []bd.Issue // the rows behind snap; deltas merge into them
-	stamp    string
-	gen      int // id of the newest load; older results are dropped
+	stamp    string     // working set hash at the last applied load
+	head     string     // HEAD commit at the last applied load; the next delta diffs from it
+	gen      int        // id of the newest load; older results are dropped
 	retryAt  time.Time
 	loading  bool
 	pending  int
 	lastLoad time.Time
-	since    time.Time // start of the last applied load
-	fullAt   time.Time // start of the last applied full load
 	loadErr  error
 	flash    string
 	flashErr bool
@@ -146,32 +140,26 @@ func tick() tea.Cmd {
 	return tea.Tick(time.Second, func(t time.Time) tea.Msg { return tickMsg(t) })
 }
 
-// load lists the whole DB; the cache is refreshed only from full lists, plus on quit.
+// load reads the whole DB; the cache is refreshed only from full reads, plus on quit.
 func (a *App) load() tea.Cmd {
-	return a.read(true)
+	return a.read("", "")
 }
 
-// refresh reads the rows updated since the last load, or the whole DB when a full list is due.
+// refresh reads the issues whose rows changed since the last load, deletions included.
 func (a *App) refresh() tea.Cmd {
-	return a.read(a.fullAt.IsZero() || time.Since(a.fullAt) > fullReload)
+	return a.read(a.head, a.stamp)
 }
 
-func (a *App) read(full bool) tea.Cmd {
+func (a *App) read(since, stamp string) tea.Cmd {
 	a.loading = true
 	a.gen++
-	gen, c, since := a.gen, a.client, a.since.Add(-deltaOverlap)
+	gen, c := a.gen, a.client
 	return func() tea.Msg {
-		started, stamp := time.Now(), c.ChangeStamp()
-		var is []bd.Issue
-		var err error
-		if full {
-			if is, err = c.List(); err == nil {
-				saveCache(c.Dir, is)
-			}
-		} else {
-			is, err = c.ListSince(since)
+		l, err := c.Load(since, stamp)
+		if err == nil && l.Full {
+			saveCache(c.Dir, l.Issues)
 		}
-		return snapshotMsg{is, err, gen, stamp, full, started}
+		return snapshotMsg{l, err, gen}
 	}
 }
 
@@ -223,12 +211,13 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if a.pending == 0 {
 			fresh := !a.cached && len(a.snap.Issues) > 0
 			old := a.snap
-			a.stamp, a.lastLoad, a.since, a.cached = msg.stamp, time.Now(), msg.started, false
-			if msg.full {
-				a.issues, a.fullAt = msg.issues, msg.started
-			} else if len(msg.issues) > 0 {
-				a.issues = bd.Merge(a.issues, msg.issues)
-			} else {
+			a.stamp, a.head, a.lastLoad, a.cached = msg.Stamp, msg.Head, time.Now(), false
+			switch {
+			case msg.Full:
+				a.issues = msg.Issues
+			case len(msg.Issues) > 0 || len(msg.Gone) > 0:
+				a.issues = bd.Merge(a.issues, msg.Issues, msg.Gone)
+			default:
 				return a, nil
 			}
 			a.setSnapshot(bd.NewSnapshot(a.issues))
@@ -245,8 +234,7 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if !a.loading && a.pending == 0 {
 			retry := a.loadErr != nil && time.Now().After(a.retryAt)
 			changed := a.loadErr == nil && time.Since(a.lastLoad) > loadGap && a.client.ChangeStamp() != a.stamp
-			due := a.loadErr == nil && time.Since(a.fullAt) > fullReload
-			if retry || changed || due {
+			if retry || changed {
 				cmds = append(cmds, a.refresh())
 			}
 		}

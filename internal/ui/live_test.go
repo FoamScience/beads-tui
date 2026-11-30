@@ -24,7 +24,7 @@ func TestDump(t *testing.T) {
 	w, _ := strconv.Atoi(os.Getenv("BT_W"))
 	h, _ := strconv.Atoi(os.Getenv("BT_H"))
 	a.Update(tea.WindowSizeMsg{Width: w, Height: h})
-	a.Update(snapshotMsg{issues: is})
+	a.Update(snapshotMsg{Load: bd.Load{Issues: is, Full: true}})
 	if r := os.Getenv("BT_ROOT"); r != "" {
 		a.active = a.viewIndex("Graph")
 		a.views[a.active].(*graphView).showClosed = os.Getenv("BT_CLOSED") != ""
@@ -73,7 +73,7 @@ func TestWriteNote(t *testing.T) {
 	}
 	a := New(c)
 	drive(a, tea.WindowSizeMsg{Width: 120, Height: 40})
-	drive(a, snapshotMsg{issues: is})
+	drive(a, snapshotMsg{Load: bd.Load{Issues: is, Full: true}})
 	a.override = a.snap.ByID[id]
 	drive(a, tea.KeyPressMsg{Code: 'n', Text: "n"})
 	for _, r := range "smoke: note written from bt" {

@@ -1,57 +1,46 @@
 package ui
 
 import (
-	"encoding/json"
-	"fmt"
-	"os"
-	"path/filepath"
-	"strings"
 	"testing"
 
 	"github.com/FoamScience/beads-tui/internal/bd"
+	"github.com/FoamScience/beads-tui/internal/bd/bdtest"
 )
 
-func TestDeltaReloadMergesUpdatedRows(t *testing.T) {
-	dir := t.TempDir()
-	full, delta := filepath.Join(dir, "full.json"), filepath.Join(dir, "delta.json")
-	write := func(p string, is []bd.Issue) {
-		b, _ := json.Marshal(is)
-		if err := os.WriteFile(p, b, 0o644); err != nil {
-			t.Fatal(err)
-		}
-	}
-	write(full, []bd.Issue{{ID: "t-1", Title: "one", Status: "open"}, {ID: "t-2", Title: "two", Status: "open"}})
-	lastCall := fakeBD(t, fmt.Sprintf(`case "$*" in *--updated-after*) cat %s;; list*) cat %s;; esac`, delta, full))
-	t.Setenv("PATH", os.Getenv("PATH")+string(os.PathListSeparator)+"/usr/bin:/bin")
+func TestDeltaReloadMergesChangedRows(t *testing.T) {
+	s := bdtest.Start(t)
+	s.Issue("issues", "t-1", "one", nil)
+	s.Issue("issues", "t-2", "two", nil)
+	s.Issue("issues", "t-4", "four", nil)
+	s.Commit("seed")
+	t.Setenv("XDG_CACHE_HOME", t.TempDir())
+	t.Setenv("PATH", t.TempDir())
 
-	a := New(bd.Client{Dir: t.TempDir()})
+	a := New(bd.Client{Dir: s.Dir})
 	a.Update(a.load()())
-	if len(a.snap.Issues) != 2 || a.fullAt.IsZero() {
+	if len(a.snap.Issues) != 3 || a.head == "" {
 		t.Fatalf("full load gave %d issues: %v", len(a.snap.Issues), a.loadErr)
 	}
 
-	write(delta, []bd.Issue{{ID: "t-2", Title: "two", Status: "closed"}, {ID: "t-3", Title: "three", Status: "open"}})
+	s.Exec("UPDATE issues SET status = 'closed' WHERE id = 't-2'")
+	s.Issue("issues", "t-3", "three", nil)
+	s.Exec("DELETE FROM issues WHERE id = 't-1'")
+	s.Commit("change")
+	s.Exec("INSERT INTO labels (issue_id, label) VALUES ('t-4', 'live')") // uncommitted, like a write in flight
 	a.Update(a.refresh()())
-	if got := lastCall(); !strings.Contains(got, "--updated-after") {
-		t.Fatalf("refresh within the full-reload window ran bd %q", got)
+	if a.loadErr != nil {
+		t.Fatal(a.loadErr)
 	}
-	if len(a.snap.Issues) != 3 || a.snap.ByID["t-1"] == nil || !a.snap.ByID["t-2"].Closed() || a.snap.ByID["t-3"] == nil {
-		t.Fatal("the delta must replace updated rows, add new ones and keep the rest")
+	if len(a.snap.Issues) != 3 || a.snap.ByID["t-1"] != nil || !a.snap.ByID["t-2"].Closed() || a.snap.ByID["t-3"] == nil {
+		t.Fatal("the delta must replace changed rows, add new ones and drop deleted ones")
+	}
+	if !a.snap.ByID["t-4"].HasLabel("live") {
+		t.Fatal("the delta must see uncommitted label rows")
 	}
 
-	write(delta, nil)
 	snap := a.snap
 	a.Update(a.refresh()())
 	if a.snap != snap {
-		t.Fatal("an empty delta must not rebuild the snapshot")
-	}
-
-	a.fullAt = a.fullAt.Add(-2 * fullReload)
-	a.Update(a.refresh()())
-	if got := lastCall(); strings.Contains(got, "--updated-after") {
-		t.Fatalf("a due full reload ran bd %q", got)
-	}
-	if len(a.snap.Issues) != 2 {
-		t.Fatal("the full reload must drop rows the DB no longer has")
+		t.Fatal("a delta with no changes must not rebuild the snapshot")
 	}
 }
