@@ -28,10 +28,12 @@ type View interface {
 
 type (
 	snapshotMsg struct {
-		issues []bd.Issue
-		err    error
-		gen    int
-		stamp  string
+		issues  []bd.Issue
+		err     error
+		gen     int
+		stamp   string
+		full    bool      // issues is the whole DB, not the rows updated since the last load
+		started time.Time // when the read began; the next delta starts from here
 	}
 	tickMsg      time.Time
 	writeDoneMsg struct {
@@ -48,7 +50,9 @@ const (
 	splitMinWidth = 140
 	minW, minH    = 60, 15
 	changedFor    = 90 * time.Second
-	fullReload    = 2 * time.Minute
+	fullReload    = 15 * time.Minute // deltas miss deletions, so a full list runs this often
+	loadGap       = 10 * time.Second // between a load's end and the next one a DB change starts
+	deltaOverlap  = time.Minute      // a delta reaches back this far before the last load's start
 )
 
 type App struct {
@@ -87,12 +91,15 @@ type App struct {
 	goalTags     map[string][]string // item bead id -> goal ids of the current cycle
 	changed      map[string]time.Time
 
+	issues   []bd.Issue // the rows behind snap; deltas merge into them
 	stamp    string
 	gen      int // id of the newest load; older results are dropped
 	retryAt  time.Time
 	loading  bool
 	pending  int
 	lastLoad time.Time
+	since    time.Time // start of the last applied load
+	fullAt   time.Time // start of the last applied full load
 	loadErr  error
 	flash    string
 	flashErr bool
@@ -120,6 +127,7 @@ func New(client bd.Client) *App {
 	a.views = []View{newNow(), newActivity(), newInbox(), newReady(), newMemories(), newKanban(), newWorkflows(), newGraph(), newTriage(), newLive(), newGoals()}
 	a.loadGoals()
 	if cached := loadCache(client.Dir); len(cached) > 0 {
+		a.issues = cached
 		a.setSnapshot(bd.NewSnapshot(cached))
 		a.cached = true
 	}
@@ -138,18 +146,40 @@ func tick() tea.Cmd {
 	return tea.Tick(time.Second, func(t time.Time) tea.Msg { return tickMsg(t) })
 }
 
+// load lists the whole DB; the cache is refreshed only from full lists, plus on quit.
 func (a *App) load() tea.Cmd {
+	return a.read(true)
+}
+
+// refresh reads the rows updated since the last load, or the whole DB when a full list is due.
+func (a *App) refresh() tea.Cmd {
+	return a.read(a.fullAt.IsZero() || time.Since(a.fullAt) > fullReload)
+}
+
+func (a *App) read(full bool) tea.Cmd {
 	a.loading = true
 	a.gen++
-	gen, c := a.gen, a.client
+	gen, c, since := a.gen, a.client, a.since.Add(-deltaOverlap)
 	return func() tea.Msg {
-		stamp := c.ChangeStamp()
-		is, err := c.List()
-		if err == nil {
-			saveCache(c.Dir, is)
+		started, stamp := time.Now(), c.ChangeStamp()
+		var is []bd.Issue
+		var err error
+		if full {
+			if is, err = c.List(); err == nil {
+				saveCache(c.Dir, is)
+			}
+		} else {
+			is, err = c.ListSince(since)
 		}
-		return snapshotMsg{is, err, gen, stamp}
+		return snapshotMsg{is, err, gen, stamp, full, started}
 	}
+}
+
+func (a *App) quit() tea.Cmd {
+	if !a.cached && len(a.issues) > 0 {
+		saveCache(a.client.Dir, a.issues)
+	}
+	return tea.Quit
 }
 
 func flash(s string) tea.Cmd { return func() tea.Msg { return flashMsg{text: s} } }
@@ -193,8 +223,15 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if a.pending == 0 {
 			fresh := !a.cached && len(a.snap.Issues) > 0
 			old := a.snap
-			a.stamp, a.lastLoad, a.cached = msg.stamp, time.Now(), false
-			a.setSnapshot(bd.NewSnapshot(msg.issues))
+			a.stamp, a.lastLoad, a.since, a.cached = msg.stamp, time.Now(), msg.started, false
+			if msg.full {
+				a.issues, a.fullAt = msg.issues, msg.started
+			} else if len(msg.issues) > 0 {
+				a.issues = bd.Merge(a.issues, msg.issues)
+			} else {
+				return a, nil
+			}
+			a.setSnapshot(bd.NewSnapshot(a.issues))
 			if fresh {
 				return a, a.alert(old)
 			}
@@ -207,9 +244,10 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		if !a.loading && a.pending == 0 {
 			retry := a.loadErr != nil && time.Now().After(a.retryAt)
-			changed := a.loadErr == nil && a.client.ChangeStamp() != a.stamp
-			if retry || changed || time.Since(a.lastLoad) > fullReload {
-				cmds = append(cmds, a.load())
+			changed := a.loadErr == nil && time.Since(a.lastLoad) > loadGap && a.client.ChangeStamp() != a.stamp
+			due := a.loadErr == nil && time.Since(a.fullAt) > fullReload
+			if retry || changed || due {
+				cmds = append(cmds, a.refresh())
 			}
 		}
 		return a, tea.Batch(cmds...)
@@ -366,7 +404,7 @@ func (a *App) split() bool {
 func (a *App) key(msg tea.KeyPressMsg) tea.Cmd {
 	k := msg.String()
 	if k == "ctrl+c" {
-		return tea.Quit
+		return a.quit()
 	}
 	if a.modal != nil {
 		m := a.modal
@@ -450,7 +488,7 @@ func (a *App) key(msg tea.KeyPressMsg) tea.Cmd {
 	}
 	switch k {
 	case "q":
-		return tea.Quit
+		return a.quit()
 	case "?":
 		a.help = true
 		return nil
