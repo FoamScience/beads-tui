@@ -34,7 +34,7 @@ func TestForgottenBeads(t *testing.T) {
 	a := New(bd.Client{Dir: t.TempDir()})
 	a.state, a.host = defaultState(), "u-host"
 	a.Update(tea.WindowSizeMsg{Width: 150, Height: 40})
-	a.Update(snapshotMsg{issues: issues, gen: a.gen})
+	a.Update(snapshotMsg{Load: bd.Load{Issues: issues, Full: true}, gen: a.gen})
 	a.Update(herdrMsg{panes: map[string]agentPane{
 		"idle": {Pane: "w1:p1", Status: "idle", Title: "sleepy"},
 		"busy": {Pane: "w1:p2", Status: "working", Title: "t-x"},

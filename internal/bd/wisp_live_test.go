@@ -26,18 +26,23 @@ needs = ["a"]
 `
 
 // TestWispLifecycleLive runs squash, burn and the gc preview and delete on real wisp roots, in a
-// database it creates under its own temp dir, so it can never touch ~/tasks.
+// server-mode database it creates under its own temp dir, so it can never touch ~/tasks.
 func TestWispLifecycleLive(t *testing.T) {
 	if os.Getenv("BT_WISP_LIVE") == "" {
 		t.Skip("live bd test: set BT_WISP_LIVE=1 to run it in a fresh temp database")
 	}
 	tmp := t.TempDir()
-	cmd := exec.Command("bd", "init", "--prefix", "wt", "--non-interactive", "--quiet")
-	cmd.Dir = tmp
-	cmd.Env = append(slices.DeleteFunc(os.Environ(), func(e string) bool { return strings.HasPrefix(e, "BEADS_DIR=") }), "BD_NON_INTERACTIVE=1")
+	env := append(slices.DeleteFunc(os.Environ(), func(e string) bool { return strings.HasPrefix(e, "BEADS_DIR=") }), "BD_NON_INTERACTIVE=1")
+	cmd := exec.Command("bd", "init", "--server", "--prefix", "wt", "--non-interactive", "--quiet")
+	cmd.Dir, cmd.Env = tmp, env
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("bd init: %v\n%s", err, out)
 	}
+	t.Cleanup(func() {
+		stop := exec.Command("bd", "dolt", "stop")
+		stop.Dir, stop.Env = tmp, env
+		stop.Run()
+	})
 	dir := filepath.Join(tmp, ".beads")
 	c := Client{Dir: dir}
 	if err := os.MkdirAll(filepath.Join(dir, "formulas"), 0o755); err != nil {

@@ -24,7 +24,7 @@ func TestWispActions(t *testing.T) {
 		bd.Issue{ID: "t-wisp-1", Title: "patrol", IssueType: "molecule", Status: "open", Ephemeral: true, UpdatedAt: now},
 		bd.Issue{ID: "t-wisp-2", Parent: "t-wisp-1", Title: "wisp step", IssueType: "task", Status: "open", Ephemeral: true, UpdatedAt: now},
 	)
-	a.Update(snapshotMsg{issues: issues, gen: a.gen})
+	a.Update(snapshotMsg{Load: bd.Load{Issues: issues, Full: true}, gen: a.gen})
 	a.switchTo(a.viewIndex("Workflows"))
 	v := a.views[a.active].(*workflowsView)
 	v.Msg(a, molDataMsg{})
@@ -109,7 +109,7 @@ func TestCachedSnapshotShowsWispsAsLoading(t *testing.T) {
 	if out := ansi.Strip(a.render()); !strings.Contains(out, "wisps not loaded") || strings.Contains(out, "wisps loading…") {
 		t.Fatalf("a failed first load should not keep claiming the wisps are loading:\n%s", out)
 	}
-	a.Update(snapshotMsg{issues: issues, gen: a.gen})
+	a.Update(snapshotMsg{Load: bd.Load{Issues: issues, Full: true}, gen: a.gen})
 	if out := ansi.Strip(a.render()); !strings.Contains(out, "· 1 wisp") || strings.Contains(out, "1 wisps") {
 		t.Fatalf("wisp count missing after the bd load:\n%s", out)
 	}
@@ -130,7 +130,7 @@ func TestWispDetailReadsTheWispSide(t *testing.T) {
 				Dependencies: []bd.Dependency{{IssueID: "t-wisp-3", DependsOnID: "t-wisp-2", Type: "blocks"}}},
 		)
 	}
-	a.Update(snapshotMsg{issues: issues(), gen: a.gen})
+	a.Update(snapshotMsg{Load: bd.Load{Issues: issues(), Full: true}, gen: a.gen})
 	a.switchTo(a.viewIndex("Workflows"))
 	a.views[a.active].(*workflowsView).Msg(a, molDataMsg{})
 	key := func(k tea.KeyPressMsg) string { a.Update(k); return ansi.Strip(a.render()) }
@@ -163,7 +163,7 @@ func TestWispDetailReadsTheWispSide(t *testing.T) {
 			t.Errorf("wisp step detail missing %q:\n%s", want, out)
 		}
 	}
-	a.Update(snapshotMsg{issues: issues(), gen: a.gen})
+	a.Update(snapshotMsg{Load: bd.Load{Issues: issues(), Full: true}, gen: a.gen})
 	if a.override == nil || a.override.ID != "t-wisp-2" || a.override != a.snap.Ephemeral.ByID["t-wisp-2"] {
 		t.Fatalf("a reload should keep the wisp open in the detail, got %+v", a.override)
 	}
@@ -184,7 +184,7 @@ func TestBeadBlockedByWispStaysOutOfReadyViews(t *testing.T) {
 		bd.Issue{ID: "t-wisp-1", Title: "patrol", IssueType: "molecule", Status: "open", Ephemeral: true, UpdatedAt: now},
 		bd.Issue{ID: "t-wisp-2", Parent: "t-wisp-1", Title: "open wisp step", IssueType: "task", Status: "open", Ephemeral: true, UpdatedAt: now},
 	)
-	a.Update(snapshotMsg{issues: issues, gen: a.gen})
+	a.Update(snapshotMsg{Load: bd.Load{Issues: issues, Full: true}, gen: a.gen})
 	if st := dispatch.StateOf(a.snap, a.snap.ByID["t-q"]); st != dispatch.Waiting {
 		t.Errorf("dispatch state of a bead blocked by a wisp = %s, want %s", st, dispatch.Waiting)
 	}

@@ -1,16 +1,14 @@
-// Package bd reads the beads DB through `bd --json` and writes through bd subcommands.
+// Package bd reads the beads DB over SQL from the dolt sql-server bd runs on, and writes through bd subcommands.
 package bd
 
 import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"slices"
 	"strings"
 	"time"
 )
@@ -219,95 +217,6 @@ func (c Client) runJSON(v any, args ...string) error {
 	}
 	return nil
 }
-
-func (c Client) List() ([]Issue, error) {
-	var out []Issue
-	err := c.runJSON(&out, "list", "--all", "--limit", "0", "--include-ephemeral", "--include-gates")
-	return out, err
-}
-
-// ListSince lists the issues updated after t; deletions do not show, so a full List must follow now and then.
-func (c Client) ListSince(t time.Time) ([]Issue, error) {
-	var out []Issue
-	err := c.runJSON(&out, "list", "--all", "--limit", "0", "--include-ephemeral", "--include-gates",
-		"--updated-after", t.UTC().Format(time.RFC3339))
-	return out, err
-}
-
-// Merge returns a new list: base with each issue in delta replacing its namesake, unknown ones appended.
-func Merge(base, delta []Issue) []Issue {
-	out := slices.Clone(base)
-	at := make(map[string]int, len(out))
-	for i := range out {
-		at[out[i].ID] = i
-	}
-	for _, is := range delta {
-		if i, ok := at[is.ID]; ok {
-			out[i] = is
-		} else {
-			at[is.ID] = len(out)
-			out = append(out, is)
-		}
-	}
-	return out
-}
-
-func (c Client) Show(id string) (Issue, error) {
-	var out []Issue
-	if err := c.runJSON(&out, "show", id); err != nil {
-		return Issue{}, err
-	}
-	if len(out) == 0 {
-		return Issue{}, errors.New("bd show: no issue " + id)
-	}
-	return out[0], nil
-}
-
-func (c Client) Comments(id string) ([]Comment, error) {
-	var out []Comment
-	err := c.runJSON(&out, "comments", id)
-	return out, err
-}
-
-func (c Client) Ready() ([]Issue, error) {
-	var out []Issue
-	err := c.runJSON(&out, "ready", "--limit", "0")
-	return out, err
-}
-
-// Memories returns the bd remember store, key to content; non-string fields such as schema_version are skipped.
-func (c Client) Memories() (map[string]string, error) {
-	var raw map[string]any
-	if err := c.runJSON(&raw, "memories"); err != nil {
-		return nil, err
-	}
-	out := map[string]string{}
-	for k, v := range raw {
-		if s, ok := v.(string); ok {
-			out[k] = s
-		}
-	}
-	return out, nil
-}
-
-// ChangeStamp returns the Dolt manifest contents plus the chunk journal's size. Embedded bd rewrites the
-// manifest on every commit; a dolt sql-server serving the same directory only appends to the journal.
-// Mtimes are useless here: even read-only embedded bd calls rewrite the manifest.
-func (c Client) ChangeStamp() string {
-	matches, _ := filepath.Glob(filepath.Join(c.Dir, "embeddeddolt", "*", ".dolt", "noms", "manifest"))
-	var b strings.Builder
-	for _, m := range matches {
-		if data, err := os.ReadFile(m); err == nil {
-			b.Write(data)
-		}
-		if st, err := os.Stat(filepath.Join(filepath.Dir(m), journalFile)); err == nil {
-			fmt.Fprintf(&b, ":%d", st.Size())
-		}
-	}
-	return b.String()
-}
-
-const journalFile = "vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv" // Dolt's chunk journal, a fixed name in noms/
 
 func lastLine(s string) string {
 	lines := strings.Split(strings.TrimSpace(s), "\n")

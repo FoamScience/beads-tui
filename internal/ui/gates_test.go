@@ -1,10 +1,7 @@
 package ui
 
 import (
-	"encoding/json"
 	"fmt"
-	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -12,6 +9,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/FoamScience/beads-tui/internal/bd"
+	"github.com/FoamScience/beads-tui/internal/bd/bdtest"
 	"github.com/charmbracelet/x/ansi"
 )
 
@@ -41,7 +39,7 @@ func gateApp(t *testing.T, issues []bd.Issue) (*App, *workflowsView) {
 	a := New(bd.Client{Dir: t.TempDir()})
 	a.state, a.host = defaultState(), "u-host"
 	a.Update(tea.WindowSizeMsg{Width: 140, Height: 30})
-	a.Update(snapshotMsg{issues: issues, gen: a.gen})
+	a.Update(snapshotMsg{Load: bd.Load{Issues: issues, Full: true}, gen: a.gen})
 	a.switchTo(a.viewIndex("Workflows"))
 	v := a.views[a.active].(*workflowsView)
 	v.Msg(a, molDataMsg{})
@@ -130,10 +128,11 @@ func TestGateListing(t *testing.T) {
 }
 
 func TestGateResolve(t *testing.T) {
-	dir := t.TempDir()
-	list := filepath.Join(dir, "list.json")
-	lastCall := fakeBD(t, fmt.Sprintf(`case "$1" in list) cat %s;; esac`, list))
+	s := bdtest.Start(t)
+	seed(s, gateFixture())
+	lastCall := fakeBD(t, "")
 	a, v := gateApp(t, gateFixture())
+	a.client = bd.Client{Dir: s.Dir}
 
 	gateKey(a, v, "H")
 	selectItem(t, v, "t-gate-done")
@@ -158,20 +157,12 @@ func TestGateResolve(t *testing.T) {
 		t.Fatal("resolve must close the gate and unblock its waiter at once")
 	}
 
-	resolved := gateFixture()
-	for i := range resolved {
-		if resolved[i].ID == "t-gate" {
-			resolved[i].Status = "closed"
-		}
-	}
-	b, _ := json.Marshal(resolved)
-	if err := os.WriteFile(list, b, 0o644); err != nil {
-		t.Fatal(err)
-	}
+	s.Exec("UPDATE issues SET status = 'closed' WHERE id = 't-gate'")
+	s.Commit("resolve")
 	_, reload := a.Update(done)
 	a.Update(reload())
-	if got := lastCall(); !strings.HasPrefix(got, "list ") || !strings.Contains(got, "--include-gates") {
-		t.Fatalf("the reload after resolve ran bd %q", got)
+	if a.loadErr != nil {
+		t.Fatal(a.loadErr)
 	}
 	if g := a.snap.Gates.ByID["t-gate"]; g == nil || !g.Closed() || a.snap.IsBlocked(a.snap.ByID["t-w"]) {
 		t.Fatal("after the reload the gate is closed and the waiter free")

@@ -59,7 +59,7 @@ func TestSearchRanksSubstringHitsFirstThenBodyMatches(t *testing.T) {
 func TestSearchModalUsesTheIndex(t *testing.T) {
 	a := New(bd.Client{Dir: t.TempDir()})
 	a.state, a.host = defaultState(), "u-host"
-	a.Update(snapshotMsg{issues: fixture(), gen: a.gen})
+	a.Update(snapshotMsg{Load: bd.Load{Issues: fixture(), Full: true}, gen: a.gen})
 	m := a.searchModal()
 	if len(m.visible) != len(fixture()) {
 		t.Fatalf("empty search shows %d of %d", len(m.visible), len(fixture()))
@@ -75,7 +75,7 @@ func TestSearchFollowsMachineFilterUntilWidened(t *testing.T) {
 	a := New(bd.Client{Dir: t.TempDir()})
 	a.state, a.host = defaultState(), "u-host"
 	a.state.Machine = "elsewhere"
-	a.Update(snapshotMsg{issues: fixture(), gen: a.gen})
+	a.Update(snapshotMsg{Load: bd.Load{Issues: fixture(), Full: true}, gen: a.gen})
 	m := a.searchModal()
 	for _, i := range m.visible {
 		if m.options[i].value == "t-a.1" {
@@ -98,9 +98,9 @@ func TestSearchFollowsMachineFilterUntilWidened(t *testing.T) {
 func TestSearchSurvivesReloadWhileOpen(t *testing.T) {
 	a := New(bd.Client{Dir: t.TempDir()})
 	a.state, a.host = defaultState(), "u-host"
-	a.Update(snapshotMsg{issues: fixture(), gen: a.gen})
+	a.Update(snapshotMsg{Load: bd.Load{Issues: fixture(), Full: true}, gen: a.gen})
 	m := a.searchModal()
-	a.Update(snapshotMsg{issues: fixture()[:2], gen: a.gen})
+	a.Update(snapshotMsg{Load: bd.Load{Issues: fixture()[:2], Full: true}, gen: a.gen})
 	if a.search != nil {
 		t.Fatal("reload should drop the cached index")
 	}

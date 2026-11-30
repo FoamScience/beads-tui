@@ -1,45 +1,55 @@
 package bd
 
 import (
-	"encoding/json"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"testing"
+
+	"github.com/FoamScience/beads-tui/internal/bd/bdtest"
 )
 
-// fakeBD puts a bd on PATH that answers show from issue.json and saves update --body-file - (stdin) to it.
+// fakeBD serves is from a test dolt server and puts a bd on PATH whose update --body-file - (stdin)
+// writes the description back through the dolt client.
 func fakeBD(t *testing.T, is Issue) (Client, func() Issue) {
 	t.Helper()
+	s := bdtest.Start(t)
+	s.Issue("issues", is.ID, is.Title, map[string]any{"status": is.Status, "description": is.Description})
+	for _, l := range is.Labels {
+		s.Exec("INSERT INTO labels (issue_id, label) VALUES (?, ?)", is.ID, l)
+	}
+	s.Commit("seed")
+	port, err := os.ReadFile(filepath.Join(s.Dir, "dolt-server.port"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	dolt, err := exec.LookPath("dolt")
+	if err != nil {
+		t.Fatal(err)
+	}
 	dir := t.TempDir()
 	t.Setenv("XDG_CACHE_HOME", filepath.Join(dir, "cache"))
 	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
-	store := filepath.Join(dir, "issue.json")
-	save := func(is Issue) {
-		b, _ := json.Marshal([]Issue{is})
-		if err := os.WriteFile(store, b, 0o644); err != nil {
-			t.Fatal(err)
-		}
-	}
-	save(is)
 	script := `#!/bin/sh
 case "$1" in
-show) cat "` + store + `" ;;
-update) python3 -I -c 'import json,sys; s=sys.argv[1]; d=json.load(open(s)); d[0]["description"]=sys.stdin.read(); json.dump(d,open(s,"w"))' "` + store + `" ;;
+update) body=$(sed "s/'/''/g; s/\\\\/\\\\\\\\/g")
+  printf "UPDATE issues SET description = '%s' WHERE id = '%s'" "$body" "$2" |
+  HOME=` + dir + ` ` + dolt + ` --host 127.0.0.1 --port ` + string(port) + ` --no-tls -u root -p '' --use-db beads sql >/dev/null ;;
 esac
 `
 	if err := os.WriteFile(filepath.Join(dir, "bd"), []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
+	c := Client{Dir: s.Dir}
 	load := func() Issue {
-		var out []Issue
-		b, _ := os.ReadFile(store)
-		if err := json.Unmarshal(b, &out); err != nil {
+		is, err := c.Show(is.ID)
+		if err != nil {
 			t.Fatal(err)
 		}
-		return out[0]
+		return is
 	}
-	return Client{Dir: filepath.Join(dir, ".beads")}, load
+	return c, load
 }
 
 func TestLedgerCommit(t *testing.T) {
