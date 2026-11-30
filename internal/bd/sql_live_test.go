@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"slices"
+	"sort"
 	"strings"
 	"testing"
 )
@@ -67,7 +68,7 @@ func TestListMatchesBDLive(t *testing.T) {
 		g, ok := byID[w.ID]
 		if !ok {
 			t.Errorf("%s missing from bt", w.ID)
-		} else if d := issueDiff(normalize(w), normalize(g)); d != "" {
+		} else if d := issueDiff(normalize(sortedDeps(w)), normalize(g)); d != "" {
 			t.Errorf("%s differs: %s", w.ID, d)
 		} else {
 			continue
@@ -78,11 +79,19 @@ func TestListMatchesBDLive(t *testing.T) {
 	}
 }
 
-// normalize drops what bd list leaves loose: dependency order (its JSON_ARRAYAGG has none; bt sorts)
-// and metadata whitespace, which bd re-marshals.
-func normalize(is Issue) Issue {
+// sortedDeps puts bd's edges, which its JSON_ARRAYAGG leaves unordered, in the order bt promises
+// (target, then type), with a comparator of its own so a bug in bt's sort shows.
+func sortedDeps(is Issue) Issue {
 	is.Dependencies = slices.Clone(is.Dependencies)
-	sortDeps(is.Dependencies)
+	sort.Slice(is.Dependencies, func(i, j int) bool {
+		a, b := is.Dependencies[i], is.Dependencies[j]
+		return a.DependsOnID+"\x00"+a.Type < b.DependsOnID+"\x00"+b.Type
+	})
+	return is
+}
+
+// normalize drops metadata whitespace, which bd re-marshals.
+func normalize(is Issue) Issue {
 	if len(is.Metadata) > 0 {
 		var v any
 		if json.Unmarshal(is.Metadata, &v) == nil {

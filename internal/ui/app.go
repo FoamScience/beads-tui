@@ -36,6 +36,7 @@ type (
 	stampMsg struct {
 		stamp string
 		err   error
+		gen   int // the load generation the poll started at; a later load makes it stale
 	}
 	writeDoneMsg struct {
 		desc string
@@ -97,6 +98,7 @@ type App struct {
 	retryAt  time.Time
 	loading  bool
 	polling  bool // a change-stamp poll is in flight
+	failed   bool // a write since pending was last 0 failed; its optimistic change needs a full read to revert
 	pending  int
 	lastLoad time.Time
 	loadErr  error
@@ -242,16 +244,19 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				cmds = append(cmds, a.refresh())
 			case a.loadErr == nil && !a.polling && time.Since(a.lastLoad) > loadGap:
 				a.polling = true
-				c := a.client
+				c, gen := a.client, a.gen
 				cmds = append(cmds, func() tea.Msg {
 					s, err := c.ChangeStamp()
-					return stampMsg{s, err}
+					return stampMsg{s, err, gen}
 				})
 			}
 		}
 		return a, tea.Batch(cmds...)
 	case stampMsg:
 		a.polling = false
+		if msg.gen != a.gen {
+			return a, nil
+		}
 		if msg.err != nil {
 			a.loadErr, a.retryAt = msg.err, time.Now().Add(5*time.Second)
 			return a, nil
@@ -262,6 +267,7 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return a, nil
 	case writeDoneMsg:
 		a.pending--
+		a.failed = a.failed || msg.err != nil
 		if msg.err != nil {
 			a.flash, a.flashErr = msg.err.Error(), true
 		} else {
@@ -273,7 +279,8 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		a.flashAt = time.Now()
 		if a.pending == 0 {
 			// a failed write leaves its optimistic change in place, and only a full read reverts it
-			if msg.err != nil {
+			if a.failed {
+				a.failed = false
 				return a, a.load()
 			}
 			return a, a.refresh()

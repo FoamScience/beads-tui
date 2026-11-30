@@ -99,18 +99,9 @@ func (e *Engine) Step() Report {
 		e.st.Allow = a
 	}
 	r.Allow = e.st.Allow
-	s, err := e.c.ChangeStamp()
-	if err != nil {
+	if err := e.reload(); err != nil {
 		r.Err = err
 		return r
-	}
-	if e.snap == nil || s != e.stamp {
-		issues, err := e.c.List()
-		if err != nil {
-			r.Err = err
-			return r
-		}
-		e.snap, e.stamp = bd.NewSnapshot(issues), s
 	}
 	r.Snap = e.snap
 	panes, err := listPanes()
@@ -160,6 +151,20 @@ func Run(c bd.Client, out io.Writer) error {
 }
 
 // route asks the decider about unrouted beads and labels the ones it places; each bead is asked once per run.
+// reload reads the DB again when its working set moved since the last read.
+func (e *Engine) reload() error {
+	s, err := e.c.ChangeStamp()
+	if err != nil || (e.snap != nil && s == e.stamp) {
+		return err
+	}
+	issues, err := e.c.List()
+	if err != nil {
+		return err
+	}
+	e.snap, e.stamp = bd.NewSnapshot(issues), s
+	return nil
+}
+
 func (e *Engine) route(cfg *Config, ask []*bd.Issue, logf func(string, ...any)) {
 	for _, is := range ask {
 		e.tried[is.ID] = true

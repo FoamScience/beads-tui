@@ -48,6 +48,8 @@ func (c Client) db() (*sql.DB, error) {
 	return db, nil
 }
 
+const serverModeHint = `set "dolt_mode": "server" in metadata.json (a new DB: bd init --server) and point bd at the server with bd dolt set host|port|database`
+
 // serverConfig resolves the connection like bd: env overrides, then metadata.json, the
 // dolt-server.port file and config.yaml's dolt.port.
 func serverConfig(dir string) (*mysql.Config, error) {
@@ -60,13 +62,13 @@ func serverConfig(dir string) (*mysql.Config, error) {
 	}
 	b, err := os.ReadFile(filepath.Join(dir, "metadata.json"))
 	if err != nil {
-		return nil, fmt.Errorf("bt needs bd in server mode (set up bd server mode): %w", err)
+		return nil, fmt.Errorf("bt needs bd in server mode: %w; %s", err, serverModeHint)
 	}
 	if err := json.Unmarshal(b, &meta); err != nil {
 		return nil, fmt.Errorf("%s: %w", filepath.Join(dir, "metadata.json"), err)
 	}
 	if meta.Mode != "server" {
-		return nil, fmt.Errorf("bt needs bd in server mode (a dolt sql-server); %s has dolt_mode %q: set up bd server mode", dir, meta.Mode)
+		return nil, fmt.Errorf("bt needs bd in server mode (a dolt sql-server); %s has dolt_mode %q; %s", dir, meta.Mode, serverModeHint)
 	}
 	port := 0
 	if p, err := strconv.Atoi(os.Getenv("BEADS_DOLT_SERVER_PORT")); err == nil {
@@ -139,44 +141,59 @@ func (c Client) Load(since, stamp string) (Load, error) {
 		if since != "" && out.Stamp == stamp {
 			return nil
 		}
-		if since != "" {
-			var h string
-			if tx.QueryRowContext(ctx, "SELECT HASHOF(?)", since).Scan(&h) != nil {
-				since = ""
-			}
-		}
-		var ids []string
-		if since != "" {
-			var err error
-			if ids, err = changedIDs(ctx, tx, have, since); err != nil {
-				return fmt.Errorf("changes since %s: %w", since, err)
-			}
-		}
-		out.Full = since == ""
-		if !out.Full && len(ids) == 0 {
-			return nil
-		}
-		is, err := listIssues(ctx, tx, have, ids)
+		ids, full, err := changedSince(ctx, tx, have, since)
 		if err != nil {
 			return err
 		}
-		out.Issues = is
+		out.Full = full
+		if !out.Full && len(ids) == 0 {
+			return nil
+		}
+		if out.Issues, err = listIssues(ctx, tx, have, ids); err != nil {
+			return err
+		}
 		if out.Full {
 			slices.SortStableFunc(out.Issues, listOrder)
 		} else {
-			listed := map[string]bool{}
-			for _, x := range is {
-				listed[x.ID] = true
-			}
-			for _, id := range ids {
-				if !listed[id] {
-					out.Gone = append(out.Gone, id)
-				}
-			}
+			out.Gone = unlisted(ids, out.Issues)
 		}
 		return nil
 	})
 	return out, err
+}
+
+// changedSince returns the ids whose rows changed since the commit since, or full for a full read:
+// since empty, or a ref the server does not know (history rewritten, another DB).
+func changedSince(ctx context.Context, tx *sql.Tx, have map[string]bool, since string) (ids []string, full bool, err error) {
+	if since == "" {
+		return nil, true, nil
+	}
+	var h string
+	if err := tx.QueryRowContext(ctx, "SELECT HASHOF(?)", since).Scan(&h); err != nil {
+		var me *mysql.MySQLError
+		if errors.As(err, &me) && strings.Contains(me.Message, "invalid ref spec") {
+			return nil, true, nil
+		}
+		return nil, false, err
+	}
+	if ids, err = changedIDs(ctx, tx, have, since); err != nil {
+		return nil, false, fmt.Errorf("changes since %s: %w", since, err)
+	}
+	return ids, false, nil
+}
+
+func unlisted(ids []string, listed []Issue) []string {
+	in := map[string]bool{}
+	for _, x := range listed {
+		in[x.ID] = true
+	}
+	var out []string
+	for _, id := range ids {
+		if !in[id] {
+			out = append(out, id)
+		}
+	}
+	return out
 }
 
 // readTx runs read in one transaction, so every query sees the same snapshot, with the set of tables
@@ -186,9 +203,16 @@ func (c Client) readTx(ctx context.Context, read func(*sql.Tx, map[string]bool) 
 	if err != nil {
 		return err
 	}
+	if err := c.inTx(ctx, db, read); err != nil {
+		return serverErr(err)
+	}
+	return nil
+}
+
+func (c Client) inTx(ctx context.Context, db *sql.DB, read func(*sql.Tx, map[string]bool) error) error {
 	tx, err := db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
-		return serverErr(err)
+		return err
 	}
 	defer tx.Rollback()
 	rows, err := tx.QueryContext(ctx, "SELECT table_name FROM information_schema.tables WHERE table_schema = DATABASE()")
@@ -296,20 +320,16 @@ LEFT JOIN (SELECT dep_id, COUNT(*) AS cnt FROM (%[7]s) all_blockers GROUP BY dep
 LEFT JOIN (SELECT issue_id, COUNT(*) AS cnt FROM %[8]s%[4]s GROUP BY issue_id) cc ON cc.issue_id = i.id
 LEFT JOIN (SELECT issue_id, MIN(%[9]s) AS parent_id FROM %[5]s WHERE type = 'parent-child'%[6]s GROUP BY issue_id) pc ON pc.issue_id = i.id
 LEFT JOIN (SELECT issue_id, JSON_ARRAYAGG(JSON_OBJECT('issue_id', issue_id, 'depends_on_id', %[9]s, 'type', type,
-	'created_at', DATE_FORMAT(created_at, '%%Y-%%m-%%dT%%H:%%i:%%sZ'))) AS deps_json FROM %[5]s%[4]s GROUP BY issue_id) d ON d.issue_id = i.id
-ORDER BY i.priority ASC, i.created_at DESC, i.id ASC`,
+	'created_at', DATE_FORMAT(created_at, '%%Y-%%m-%%dT%%H:%%i:%%sZ'))) AS deps_json FROM %[5]s%[4]s GROUP BY issue_id) d ON d.issue_id = i.id`,
 		t.main, t.labels, where("AND", "i.id"), where("WHERE", "issue_id"), t.deps, where("AND", "issue_id"), rc, t.comments, depTarget)
-	// placeholders in textual order: driver, labels, dc, rc (one or two legs), cc, pc, deps
-	use()
-	use()
-	use()
-	use()
+	// one id list per IN: driver, labels, dc, rc (one or two legs), cc, pc, deps
+	n := 7
 	if wispDeps {
+		n++
+	}
+	for range n {
 		use()
 	}
-	use()
-	use()
-	use()
 	return q, args
 }
 
@@ -519,7 +539,7 @@ func (c Client) ChangeStamp() (string, error) {
 func serverErr(err error) error {
 	var ne *net.OpError
 	if errors.As(err, &ne) {
-		return fmt.Errorf("beads sql-server unreachable (start it: systemctl --user start beads-sql-server, or bd dolt start): %w", err)
+		return fmt.Errorf("beads sql-server unreachable at %s: start the dolt sql-server bd is configured for (e.g. bd dolt start): %w", ne.Addr, err)
 	}
 	return fmt.Errorf("beads sql-server: %w", err)
 }
