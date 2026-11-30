@@ -290,8 +290,9 @@ func (c Client) Memories() (map[string]string, error) {
 	return out, nil
 }
 
-// ChangeStamp returns the Dolt manifest contents, which change on every commit (local write or pull).
-// The mtime is useless here: even read-only bd calls rewrite the file.
+// ChangeStamp returns the Dolt manifest contents plus the chunk journal's size. Embedded bd rewrites the
+// manifest on every commit; a dolt sql-server serving the same directory only appends to the journal.
+// Mtimes are useless here: even read-only embedded bd calls rewrite the manifest.
 func (c Client) ChangeStamp() string {
 	matches, _ := filepath.Glob(filepath.Join(c.Dir, "embeddeddolt", "*", ".dolt", "noms", "manifest"))
 	var b strings.Builder
@@ -299,9 +300,14 @@ func (c Client) ChangeStamp() string {
 		if data, err := os.ReadFile(m); err == nil {
 			b.Write(data)
 		}
+		if st, err := os.Stat(filepath.Join(filepath.Dir(m), journalFile)); err == nil {
+			fmt.Fprintf(&b, ":%d", st.Size())
+		}
 	}
 	return b.String()
 }
+
+const journalFile = "vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv" // Dolt's chunk journal, a fixed name in noms/
 
 func lastLine(s string) string {
 	lines := strings.Split(strings.TrimSpace(s), "\n")
