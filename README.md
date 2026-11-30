@@ -6,7 +6,7 @@ A keyboard-first terminal UI for a [beads](https://github.com/gastownhall/beads)
 > Consider this AI-slop, and not a polished product. Kind of works fine for general-purpose beads, but is really tuned for my own workflows.
 
 > [!WARNING]
-> From commit 815184137 on, bt needs bd in server mode: a dolt sql-server serving the beads DB (`dolt_mode: server` in `$BEADS_DIR/metadata.json`). It reads over SQL and no longer reads an embedded-mode DB. Use an earlier commit with embedded bd.
+> From commit c009e69 on, bt needs bd in server mode: a dolt sql-server serving the beads DB (`dolt_mode: server` in `$BEADS_DIR/metadata.json`). It reads over SQL and no longer reads an embedded-mode DB. Use an earlier commit with embedded bd.
 
 ## Requirements
 

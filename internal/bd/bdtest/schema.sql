@@ -1,3 +1,6 @@
+-- bd's dolt_ignore rows: wisp tables live only in the working set, never in a commit
+INSERT INTO dolt_ignore (pattern, ignored) VALUES ('bd_events_journal', 1), ('bd_events_seq', 1), ('events', 1), ('ignored_schema_migrations', 1), ('leases', 1), ('local_metadata', 1), ('repo_mtimes', 1), ('wisp_%', 1), ('wisps', 1);
+
 CREATE TABLE `issues` (
   `id` varchar(255) NOT NULL,
   `content_hash` varchar(64),

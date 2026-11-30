@@ -1,13 +1,16 @@
 package bd
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -38,6 +41,7 @@ func (c Client) db() (*sql.DB, error) {
 	if err != nil {
 		return nil, err
 	}
+	db.SetMaxOpenConns(4)
 	db.SetMaxIdleConns(2)
 	db.SetConnMaxIdleTime(time.Minute)
 	dbs[c.Dir] = db
@@ -56,13 +60,13 @@ func serverConfig(dir string) (*mysql.Config, error) {
 	}
 	b, err := os.ReadFile(filepath.Join(dir, "metadata.json"))
 	if err != nil {
-		return nil, fmt.Errorf("bt needs bd in server mode: %w", err)
+		return nil, fmt.Errorf("bt needs bd in server mode (set up bd server mode): %w", err)
 	}
 	if err := json.Unmarshal(b, &meta); err != nil {
 		return nil, fmt.Errorf("%s: %w", filepath.Join(dir, "metadata.json"), err)
 	}
 	if meta.Mode != "server" {
-		return nil, fmt.Errorf("bt needs bd in server mode (a dolt sql-server); %s has dolt_mode %q", dir, meta.Mode)
+		return nil, fmt.Errorf("bt needs bd in server mode (a dolt sql-server); %s has dolt_mode %q: set up bd server mode", dir, meta.Mode)
 	}
 	port := 0
 	if p, err := strconv.Atoi(os.Getenv("BEADS_DOLT_SERVER_PORT")); err == nil {
@@ -80,16 +84,16 @@ func serverConfig(dir string) (*mysql.Config, error) {
 			port = y.Dolt.Port
 		}
 	}
-	port = cmpOr(port, meta.Port)
+	port = cmp.Or(port, meta.Port)
 	if port == 0 {
-		return nil, fmt.Errorf("no dolt sql-server port for %s (BEADS_DOLT_SERVER_PORT, dolt-server.port or config.yaml dolt.port)", dir)
+		return nil, fmt.Errorf("no dolt sql-server port for %s (BEADS_DOLT_SERVER_PORT, dolt-server.port, config.yaml dolt.port or metadata.json dolt_server_port)", dir)
 	}
 	cfg := mysql.NewConfig()
 	cfg.Net = "tcp"
-	cfg.Addr = fmt.Sprintf("%s:%d", firstOf(os.Getenv("BEADS_DOLT_SERVER_HOST"), meta.Host, "127.0.0.1"), port)
-	cfg.User = firstOf(os.Getenv("BEADS_DOLT_SERVER_USER"), meta.User, "root")
+	cfg.Addr = fmt.Sprintf("%s:%d", cmp.Or(os.Getenv("BEADS_DOLT_SERVER_HOST"), meta.Host, "127.0.0.1"), port)
+	cfg.User = cmp.Or(os.Getenv("BEADS_DOLT_SERVER_USER"), meta.User, "root")
 	cfg.Passwd = os.Getenv("BEADS_DOLT_PASSWORD")
-	cfg.DBName = firstOf(os.Getenv("BEADS_DOLT_SERVER_DATABASE"), meta.Database)
+	cfg.DBName = cmp.Or(os.Getenv("BEADS_DOLT_SERVER_DATABASE"), meta.Database)
 	cfg.ParseTime, cfg.Loc = true, time.UTC
 	cfg.InterpolateParams = true // dolt rejects placeholders in table functions such as DOLT_DIFF
 	cfg.Timeout = 5 * time.Second
@@ -97,22 +101,6 @@ func serverConfig(dir string) (*mysql.Config, error) {
 		return nil, fmt.Errorf("%s names no dolt_database", filepath.Join(dir, "metadata.json"))
 	}
 	return cfg, nil
-}
-
-func firstOf(s ...string) string {
-	for _, x := range s {
-		if x != "" {
-			return x
-		}
-	}
-	return ""
-}
-
-func cmpOr(a, b int) int {
-	if a != 0 {
-		return a
-	}
-	return b
 }
 
 // Load is one consistent read: the whole DB, or what changed since a previous Load's Head.
@@ -138,8 +126,8 @@ func (c Client) List() ([]Issue, error) {
 }
 
 // Load reads the whole DB when since is empty, else only the issues whose rows changed between the
-// commit since and the working set, nothing when the working set is still at stamp. A since that
-// cannot be diffed falls back to a full read.
+// commit since and the working set, nothing when the working set is still at stamp. A since the
+// server cannot resolve (history rewritten, another DB) falls back to a full read.
 func (c Client) Load(since, stamp string) (Load, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
@@ -151,11 +139,17 @@ func (c Client) Load(since, stamp string) (Load, error) {
 		if since != "" && out.Stamp == stamp {
 			return nil
 		}
+		if since != "" {
+			var h string
+			if tx.QueryRowContext(ctx, "SELECT HASHOF(?)", since).Scan(&h) != nil {
+				since = ""
+			}
+		}
 		var ids []string
 		if since != "" {
 			var err error
 			if ids, err = changedIDs(ctx, tx, have, since); err != nil {
-				since = ""
+				return fmt.Errorf("changes since %s: %w", since, err)
 			}
 		}
 		out.Full = since == ""
@@ -167,7 +161,9 @@ func (c Client) Load(since, stamp string) (Load, error) {
 			return err
 		}
 		out.Issues = is
-		if !out.Full {
+		if out.Full {
+			slices.SortStableFunc(out.Issues, listOrder)
+		} else {
 			listed := map[string]bool{}
 			for _, x := range is {
 				listed[x.ID] = true
@@ -192,7 +188,7 @@ func (c Client) readTx(ctx context.Context, read func(*sql.Tx, map[string]bool) 
 	}
 	tx, err := db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
-		return fmt.Errorf("beads sql-server: %w", err)
+		return serverErr(err)
 	}
 	defer tx.Rollback()
 	rows, err := tx.QueryContext(ctx, "SELECT table_name FROM information_schema.tables WHERE table_schema = DATABASE()")
@@ -360,7 +356,9 @@ func scanIssues(ctx context.Context, tx *sql.Tx, q string, args []any) ([]Issue,
 			is.Metadata = json.RawMessage(m)
 		}
 		if waiters.String != "" {
-			_ = json.Unmarshal([]byte(waiters.String), &is.Waiters)
+			if err := json.Unmarshal([]byte(waiters.String), &is.Waiters); err != nil {
+				return nil, fmt.Errorf("%s waiters: %w", is.ID, err)
+			}
 		}
 		if labels.String != "" {
 			if err := json.Unmarshal([]byte(labels.String), &is.Labels); err != nil {
@@ -372,10 +370,18 @@ func scanIssues(ctx context.Context, tx *sql.Tx, q string, args []any) ([]Issue,
 			if err := json.Unmarshal([]byte(deps.String), &is.Dependencies); err != nil {
 				return nil, fmt.Errorf("%s dependencies: %w", is.ID, err)
 			}
+			sortDeps(is.Dependencies)
 		}
 		out = append(out, is)
 	}
 	return out, rows.Err()
+}
+
+// sortDeps orders edges like bd's per-issue dependency reads, by target then type: JSON_ARRAYAGG has no order.
+func sortDeps(ds []Dependency) {
+	slices.SortFunc(ds, func(a, b Dependency) int {
+		return cmp.Or(strings.Compare(a.DependsOnID, b.DependsOnID), strings.Compare(a.Type, b.Type))
+	})
 }
 
 func timePtr(t sql.NullTime) *time.Time {
@@ -385,8 +391,19 @@ func timePtr(t sql.NullTime) *time.Time {
 	return &t.Time
 }
 
-// Merge returns a new list: base with each issue in delta replacing its namesake, unknown ones
-// appended, and the gone ones dropped.
+// listOrder is a full Load's order: issues before wisps, each by priority, newest first, then id.
+func listOrder(a, b Issue) int {
+	if a.Ephemeral != b.Ephemeral {
+		if a.Ephemeral {
+			return 1
+		}
+		return -1
+	}
+	return cmp.Or(cmp.Compare(a.Priority, b.Priority), b.CreatedAt.Compare(a.CreatedAt), strings.Compare(a.ID, b.ID))
+}
+
+// Merge returns a new list in a full Load's order: base with each issue in delta replacing its
+// namesake, new ones added, and the gone ones dropped.
 func Merge(base, delta []Issue, gone []string) []Issue {
 	drop := map[string]bool{}
 	for _, id := range gone {
@@ -408,6 +425,7 @@ func Merge(base, delta []Issue, gone []string) []Issue {
 			out = append(out, is)
 		}
 	}
+	slices.SortStableFunc(out, listOrder)
 	return out
 }
 
@@ -482,15 +500,26 @@ func (c Client) Memories() (map[string]string, error) {
 	return out, err
 }
 
-// ChangeStamp is the working set hash, which every write moves; empty when the server cannot be read.
-func (c Client) ChangeStamp() string {
+// ChangeStamp is the working set hash, which every write moves.
+func (c Client) ChangeStamp() (string, error) {
 	db, err := c.db()
 	if err != nil {
-		return ""
+		return "", err
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	var s string
-	_ = db.QueryRowContext(ctx, "SELECT DOLT_HASHOF_DB()").Scan(&s)
-	return s
+	if err := db.QueryRowContext(ctx, "SELECT DOLT_HASHOF_DB()").Scan(&s); err != nil {
+		return "", serverErr(err)
+	}
+	return s, nil
+}
+
+// serverErr names the fix when the server cannot be reached at all.
+func serverErr(err error) error {
+	var ne *net.OpError
+	if errors.As(err, &ne) {
+		return fmt.Errorf("beads sql-server unreachable (start it: systemctl --user start beads-sql-server, or bd dolt start): %w", err)
+	}
+	return fmt.Errorf("beads sql-server: %w", err)
 }

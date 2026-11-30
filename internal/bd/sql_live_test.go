@@ -78,15 +78,11 @@ func TestListMatchesBDLive(t *testing.T) {
 	}
 }
 
-// normalize drops what neither side fixes: dependency order and metadata whitespace.
+// normalize drops what bd list leaves loose: dependency order (its JSON_ARRAYAGG has none; bt sorts)
+// and metadata whitespace, which bd re-marshals.
 func normalize(is Issue) Issue {
 	is.Dependencies = slices.Clone(is.Dependencies)
-	slices.SortFunc(is.Dependencies, func(a, b Dependency) int {
-		return strings.Compare(a.DependsOnID+a.Type, b.DependsOnID+b.Type)
-	})
-	for i := range is.Dependencies {
-		is.Dependencies[i].CreatedAt = is.Dependencies[i].CreatedAt.UTC()
-	}
+	sortDeps(is.Dependencies)
 	if len(is.Metadata) > 0 {
 		var v any
 		if json.Unmarshal(is.Metadata, &v) == nil {
