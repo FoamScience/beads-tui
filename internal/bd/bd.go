@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 )
@@ -223,6 +224,32 @@ func (c Client) List() ([]Issue, error) {
 	var out []Issue
 	err := c.runJSON(&out, "list", "--all", "--limit", "0", "--include-ephemeral", "--include-gates")
 	return out, err
+}
+
+// ListSince lists the issues updated after t; deletions do not show, so a full List must follow now and then.
+func (c Client) ListSince(t time.Time) ([]Issue, error) {
+	var out []Issue
+	err := c.runJSON(&out, "list", "--all", "--limit", "0", "--include-ephemeral", "--include-gates",
+		"--updated-after", t.UTC().Format(time.RFC3339))
+	return out, err
+}
+
+// Merge returns a new list: base with each issue in delta replacing its namesake, unknown ones appended.
+func Merge(base, delta []Issue) []Issue {
+	out := slices.Clone(base)
+	at := make(map[string]int, len(out))
+	for i := range out {
+		at[out[i].ID] = i
+	}
+	for _, is := range delta {
+		if i, ok := at[is.ID]; ok {
+			out[i] = is
+		} else {
+			at[is.ID] = len(out)
+			out = append(out, is)
+		}
+	}
+	return out
 }
 
 func (c Client) Show(id string) (Issue, error) {
