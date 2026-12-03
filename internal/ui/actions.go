@@ -234,6 +234,42 @@ func (a *App) sync() tea.Cmd {
 	return a.write("sync", nil, "sync")
 }
 
+// waitingPicker sets who the bead waits on, replacing every earlier waiting:<who>, or hands it back to the user.
+func (a *App) waitingPicker(is *bd.Issue) *modal {
+	id := is.ID
+	opts := []option{{"", "(nobody: back to you)"}}
+	for _, l := range a.knownLabels(waitingPrefix) {
+		opts = append(opts, option{l, strings.TrimPrefix(l, waitingPrefix)})
+	}
+	m := newPicker("Who decides on "+a.shortID(id)+"?", opts, func(l string) tea.Cmd {
+		who := strings.ToLower(strings.Join(strings.Fields(strings.TrimPrefix(l, waitingPrefix)), "-"))
+		var flags []string
+		for _, x := range is.Labels {
+			if strings.HasPrefix(x, waitingPrefix) && x != waitingPrefix+who {
+				flags = append(flags, "--remove-label", x)
+			}
+		}
+		desc := a.shortID(id) + " back to you"
+		if who != "" {
+			if !is.HasLabel(waitingPrefix + who) {
+				flags = append(flags, "--add-label", waitingPrefix+who)
+			}
+			desc = a.shortID(id) + " waiting on " + who
+		}
+		if len(flags) == 0 {
+			return nil
+		}
+		return a.update([]*bd.Issue{is}, desc, func(i *bd.Issue) {
+			i.Labels = slices.DeleteFunc(slices.Clone(i.Labels), func(x string) bool { return strings.HasPrefix(x, waitingPrefix) })
+			if who != "" {
+				i.Labels = append(i.Labels, waitingPrefix+who)
+			}
+		}, flags...)
+	})
+	m.input.Placeholder = "filter or type who"
+	return m
+}
+
 func (a *App) knownLabels(prefix string) []string {
 	seen := map[string]bool{}
 	for _, is := range a.snap.Issues {
