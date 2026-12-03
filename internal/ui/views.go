@@ -300,6 +300,7 @@ func (v *activityView) Rebuild(a *App) {
 		rows = append(rows, row{spacer: true})
 	}
 	day := ""
+	rows = append(rows, a.mergeRows()...)
 	for _, is := range list {
 		if d := dayLabel(is.UpdatedAt); d != day {
 			if day != "" {

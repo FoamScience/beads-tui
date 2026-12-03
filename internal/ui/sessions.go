@@ -260,8 +260,10 @@ func (a *App) nameEndedSessions() tea.Cmd {
 }
 
 // transcriptCwd finds the directory a session ran in, from its transcript under ~/.claude/projects.
-func transcriptCwd(id string) string {
-	path := transcriptPath(id)
+func transcriptCwd(id string) string { return cwdIn(transcriptPath(id)) }
+
+// cwdIn reads the directory a session ran in from its transcript file.
+func cwdIn(path string) string {
 	if path == "" {
 		return ""
 	}

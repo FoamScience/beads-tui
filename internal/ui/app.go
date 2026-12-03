@@ -108,6 +108,7 @@ type App struct {
 	flashAt  time.Time
 	lastSync time.Time
 	cached   bool // showing the on-disk snapshot until the first bd load lands
+	merge    mergeState
 }
 
 func New(client bd.Client) *App {
@@ -239,6 +240,7 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if time.Time(msg).Second()%herdrEvery == 0 {
 			cmds = append(cmds, a.herdrPoll())
 		}
+		cmds = append(cmds, a.mergeScan())
 		if !a.loading && a.pending == 0 {
 			switch {
 			case a.loadErr != nil && time.Now().After(a.retryAt):
@@ -313,6 +315,8 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			msg.m.filter()
 		}
 		return a, nil
+	case mergesMsg:
+		return a, a.mergesDone(msg)
 	case flashMsg:
 		a.flash, a.flashErr, a.flashAt = msg.text, msg.err, time.Now()
 		return a, nil
@@ -568,7 +572,7 @@ func (a *App) key(msg tea.KeyPressMsg) tea.Cmd {
 		}
 		return nil
 	case "r":
-		return a.load()
+		return tea.Batch(a.load(), a.rescanMerges())
 	case "/":
 		a.modal = a.searchModal()
 		return nil
