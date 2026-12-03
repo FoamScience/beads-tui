@@ -18,28 +18,33 @@ const stallIdle = 30 * time.Minute
 type attention struct {
 	is   *bd.Issue
 	why  string
-	rank int // orphaned or abandoned, then stalled, then lane gaps
+	rank int // orphaned or abandoned, then stalled or missed by orchestrate, then lane gaps
 }
 
 type lanesMsg struct {
 	cfg   *dispatch.Config
 	allow dispatch.Allow
+	orch  map[string]orchLane
 }
 
-// loadLanes reads lanes.toml and dispatch.toml for the lane gaps; a missing or broken lanes.toml means no lanes.
+// loadLanes reads lanes.toml and dispatch.toml for the lane gaps, and the orchestrate lanes; a missing or
+// broken lanes.toml means no lanes.
 func loadLanes() tea.Msg {
+	m := lanesMsg{orch: readOrchLanes(orchLanesDir(), heldLocks("/proc/locks"), time.Now(), watchGrace())}
 	cfg, err := dispatch.LoadConfig(dispatch.ConfigPath())
 	if err != nil {
-		return lanesMsg{}
+		return m
 	}
-	allow, _ := dispatch.LoadAllow(dispatch.AllowPath())
-	return lanesMsg{cfg, allow}
+	m.cfg = cfg
+	m.allow, _ = dispatch.LoadAllow(dispatch.AllowPath())
+	return m
 }
 
 // forgotten lists the open, unblocked beads nobody is moving: claimed by sessions that all ended
 // (orphaned when in progress, abandoned when work is left under it), claimed by live sessions idle
-// or blocked for stallIdle on a bead untouched as long (stalled), or next in an allowed lane queue
-// with no session (lane gap). It needs herdr to tell live sessions from ended ones.
+// or blocked for stallIdle on a bead untouched as long (stalled), whose receipts orchestrate would miss
+// (orchGaps), or next in an allowed lane queue with no session (lane gap). It needs herdr to tell live
+// sessions from ended ones.
 func (a *App) forgotten() []attention {
 	if a.herdr == nil {
 		return nil
@@ -88,8 +93,9 @@ func (a *App) forgotten() []attention {
 	for _, f := range out {
 		listed[f.is.ID] = true
 	}
-	for _, f := range a.laneGaps() {
+	for _, f := range append(a.orchGaps(), a.laneGaps()...) {
 		if !listed[f.is.ID] {
+			listed[f.is.ID] = true
 			out = append(out, f)
 		}
 	}

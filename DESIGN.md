@@ -170,6 +170,10 @@ Writes are optimistic: the row updates at once, and a failed command reverts it 
 - Comments load over SQL when the detail opens, and reload when the comment count changes.
 - `S` runs `bd sync`; the header shows the time since the last sync.
 
+## Orchestrate lanes
+
+Activity's **Needs attention** also lists what an orchestrate run on this machine would miss receipts of, read from its lane state (`$ORCH_STATE`, default `~/.cache/orch/lanes/<lane>/`): in-progress beads a lane's `sessions` file lists while no `watch.sh` has held the lane's `lock` for `WATCH_GRACE_MIN` minutes (default 20; `no watcher <lane>`), and in-progress beads whose `lane` metadata names a lane whose `sessions` file does not list them (`unlisted <lane>`). A `lane` with no state dir is a plain label, never flagged. The holder is a FLOCK on the lock file's device and inode in `/proc/locks`, read without taking the lock: `watch.sh` refuses to start while anything holds it. The grace covers the gap between watchers: `watch.sh` exits on every event and is armed again later, and each arm truncates the lock, which dates its mtime. Without `/proc/locks` every lane counts as watched.
+
 ## Stack
 
 Go + Bubble Tea + Lip Gloss + Bubbles + Glamour (markdown). Same language as bd, single binary, Glamour renders descriptions the way `bd show` already does.

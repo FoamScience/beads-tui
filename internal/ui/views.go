@@ -290,6 +290,9 @@ func (v *activityView) Rebuild(a *App) {
 	v.noteW = 0
 	if fs := a.forgotten(); len(fs) > 0 {
 		v.noteW = 14 // fits the reasons, e.g. "abandoned +12"
+		for _, f := range fs {
+			v.noteW = min(max(v.noteW, len(f.why)), 24)
+		}
 		rows = append(rows, row{header: sSection.Render("Needs attention"), right: sDim.Render("R resumes")})
 		for _, f := range fs {
 			rows = append(rows, row{issue: f.is, note: f.why})
