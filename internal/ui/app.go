@@ -85,6 +85,7 @@ type App struct {
 	scanning     bool                   // a pulse scan is running
 	lanes        *dispatch.Config       // lanes.toml, for lane gaps; nil without one
 	allow        dispatch.Allow
+	orch         map[string]orchLane // orchestrate lanes by name, for the beads their watchers would miss; nil without any
 	state        *state
 	goals        *goals.Set
 	goalsErr     error
@@ -297,7 +298,7 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		a.views[a.viewIndex("Activity")].Rebuild(a)
 		return a, nil
 	case lanesMsg:
-		a.lanes, a.allow = msg.cfg, msg.allow
+		a.lanes, a.allow, a.orch = msg.cfg, msg.allow, msg.orch
 		a.views[a.viewIndex("Activity")].Rebuild(a)
 		return a, nil
 	case sessionNamesMsg:

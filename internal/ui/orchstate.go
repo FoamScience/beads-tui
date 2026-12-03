@@ -3,12 +3,18 @@ package ui
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
+
+	"github.com/FoamScience/beads-tui/internal/bd"
+	"golang.org/x/sys/unix"
 )
 
 // hookRecord is a Claude session's record from the orch-state hook (~/.claude/hooks/orch-state.sh in
@@ -168,4 +174,111 @@ func (h *hookRecord) limitNote(now time.Time) string {
 		s += "; " + strings.Join(ws, ", ")
 	}
 	return s
+}
+
+// orchLane is an orchestrate lane as its scripts keep it: the beads its sessions file lists, and whether a
+// watch.sh holds its lock.
+type orchLane struct {
+	beads   []string
+	watched bool
+}
+
+// orchLanesDir is where the orchestrate scripts keep lane state, as lib.sh resolves it; "" when there is no
+// home to resolve it under.
+func orchLanesDir() string {
+	if d := os.Getenv("ORCH_STATE"); d != "" {
+		return d
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return ""
+	}
+	return filepath.Join(home, ".cache", "orch", "lanes")
+}
+
+// lockKey names a file as /proc/locks does: device major, minor, inode.
+type lockKey [3]uint64
+
+// heldLocks are the files a flock is held on, read from a /proc/locks file; nil when it cannot be read.
+// Only flocks count, as watch.sh takes one; waiters ("->") hold nothing.
+func heldLocks(path string) map[lockKey]bool {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return nil
+	}
+	held := map[lockKey]bool{}
+	for _, l := range strings.Split(string(b), "\n") {
+		f := strings.Fields(l)
+		if len(f) < 6 || f[1] != "FLOCK" {
+			continue
+		}
+		var k lockKey
+		if _, err := fmt.Sscanf(f[5], "%x:%x:%d", &k[0], &k[1], &k[2]); err == nil {
+			held[k] = true
+		}
+	}
+	return held
+}
+
+// watchGrace is how long a lane may go without a watcher after the last one armed: watch.sh exits on every
+// event and the orchestrator arms the next once it has dealt with it. WATCH_GRACE_MIN minutes, default 20.
+func watchGrace() time.Duration {
+	n, err := strconv.Atoi(os.Getenv("WATCH_GRACE_MIN"))
+	if err != nil {
+		n = 20
+	}
+	return time.Duration(n) * time.Minute
+}
+
+// readOrchLanes reads every lane under dir that has a sessions file. A lane is watched when held has a flock
+// on its lock file, when the lock was opened within grace before now (watch.sh truncates it on every arm), or
+// when held is nil: nothing tells then, and taking the lock to find out is no option, since watch.sh refuses
+// to start while anything holds it even briefly.
+func readOrchLanes(dir string, held map[lockKey]bool, now time.Time, grace time.Duration) map[string]orchLane {
+	ents, err := os.ReadDir(dir)
+	if dir == "" || err != nil {
+		return nil
+	}
+	lanes := map[string]orchLane{}
+	for _, e := range ents {
+		b, err := os.ReadFile(filepath.Join(dir, e.Name(), "sessions"))
+		if !e.IsDir() || err != nil {
+			continue
+		}
+		l := orchLane{beads: strings.Fields(string(b)), watched: held == nil}
+		var st syscall.Stat_t
+		if !l.watched && syscall.Stat(filepath.Join(dir, e.Name(), "lock"), &st) == nil {
+			armed := time.Unix(int64(st.Mtim.Sec), int64(st.Mtim.Nsec))
+			l.watched = held[lockKey{uint64(unix.Major(uint64(st.Dev))), uint64(unix.Minor(uint64(st.Dev))), st.Ino}] ||
+				now.Sub(armed) < grace
+		}
+		lanes[e.Name()] = l
+	}
+	return lanes
+}
+
+// orchGaps are this machine's in-progress beads whose receipts an orchestrator would miss: listed by a lane
+// no watch.sh has watched for watchGrace (no watcher), or naming in their lane metadata a lane whose sessions
+// file does not list them (unlisted). A lane with no state dir is no orchestrate lane, only a label.
+func (a *App) orchGaps() []attention {
+	moving := func(is *bd.Issue) bool {
+		return is != nil && is.Status == "in_progress" && is.OnMachine(a.host) && a.machineMatch(is)
+	}
+	var out []attention
+	for _, name := range slices.Sorted(maps.Keys(a.orch)) {
+		if l := a.orch[name]; !l.watched {
+			for _, id := range l.beads {
+				if is := a.snap.ByID[id]; moving(is) {
+					out = append(out, attention{is, "no watcher " + name, 1})
+				}
+			}
+		}
+	}
+	for _, is := range a.snap.Issues {
+		name := metaString(is, "lane")
+		if l, ok := a.orch[name]; ok && moving(is) && !slices.Contains(l.beads, is.ID) {
+			out = append(out, attention{is, "unlisted " + name, 1})
+		}
+	}
+	return out
 }
