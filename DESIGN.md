@@ -92,6 +92,7 @@ Five views, one shared detail pane. Number keys switch views.
 
 - Columns: id (prefix trimmed), priority, type only when not `task`, title, machine, age since last update, estimate. Age turns amber past a threshold (stale agent).
 - Claimed beads show their agent instead of the machine: bt polls `herdr pane list` every 3 s and matches each pane's live Claude session against the `claude_session.*` metadata the herdr-bd-sessions hook writes on `--claim` or `--status in_progress`. `▶ title` means working, `◦ title` idle, `○ gone` that the session has ended. Board cards and the detail pane show the same, and `R` jumps to that pane.
+- In-progress rows also lead their title with the `/work` step the session recorded in the bead's `step` metadata (`claim`, `impl`, `gate`, `commit`), and the detail pane's meta line shows it as `step <value>`; a bead without one shows nothing.
 - Rows changed since the last refresh flash once, then show a dim dot for a minute. This answers "what are the agents doing" without leaving the view.
 - Filter chips are the status set the history shows being edited by hand; `f` toggles them, the choice persists.
 
