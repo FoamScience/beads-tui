@@ -120,6 +120,9 @@ func (d *detail) content(a *App, is *bd.Issue, w int) string {
 	if is.ExternalRef != "" {
 		meta = append(meta, sDim.Render("ext ")+is.ExternalRef)
 	}
+	if c := stepChip(is); c != "" {
+		meta = append(meta, sDim.Render("step ")+c)
+	}
 	meta = append(meta, sDim.Render("est ")+minutes(is.EstimatedMinutes))
 	line(meta...)
 	var who []string

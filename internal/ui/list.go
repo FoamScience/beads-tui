@@ -283,6 +283,9 @@ func (l *issueList) renderRow(a *App, r row, sel bool, w int) string {
 			typ = sDim.Render(g) + " " + typ
 		}
 	}
+	if c := stepChip(is); r.agent && c != "" {
+		typ = c + " " + typ
+	}
 	title = padRight(ansi.Truncate(typ+title, titleW, "…"), titleW)
 	return left + title + right
 }

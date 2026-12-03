@@ -191,6 +191,18 @@ func metaString(is *bd.Issue, key string) string {
 	return v
 }
 
+// stepChip shows the step a /work session recorded on an in-progress bead (claim, impl, gate,
+// commit), or nothing.
+func stepChip(is *bd.Issue) string {
+	if is.Status != "in_progress" {
+		return ""
+	}
+	if s := metaString(is, "step"); s != "" {
+		return sChipOn.Render(s)
+	}
+	return ""
+}
+
 // renderAgents draws the strip above Activity's list: agents side by side, as many per line as the
 // width allows, each with its closed/assigned progress. Bead-named sessions are not drawn: their
 // beads count toward their orchestrator's cell, or toward a lane cell when no orchestrator is shown.
