@@ -2,6 +2,7 @@ package ui
 
 import (
 	"fmt"
+	"maps"
 	"slices"
 	"sort"
 	"strings"
@@ -463,11 +464,17 @@ func (v *triageView) Hints() []string {
 // human beads are ones an agent flagged for the user with the "human" label (bd human list).
 func isHuman(is *bd.Issue) bool { return is.HasLabel("human") }
 
-// pendingHuman counts open human beads under the shared machine filter, like the Inbox shows them.
+const waitingPrefix = "waiting:"
+
+// waitingOn is who must decide before a human bead can move (its waiting:<who> label): an item for a meeting
+// with them, not something the user can act on alone. Empty for the user's own beads.
+func waitingOn(is *bd.Issue) string { return is.LabelWithPrefix(waitingPrefix) }
+
+// pendingHuman counts open human beads only the user can act on, under the shared machine filter.
 func (a *App) pendingHuman() int {
 	n := 0
 	for _, is := range a.snap.Issues {
-		if isHuman(is) && !is.Closed() && a.machineMatch(is) {
+		if isHuman(is) && !is.Closed() && waitingOn(is) == "" && a.machineMatch(is) {
 			n++
 		}
 	}
@@ -483,14 +490,32 @@ func newInbox() *inboxView { return &inboxView{listView: listView{empty: "nothin
 
 func (v *inboxView) Name() string { return "Inbox" }
 
+// Rebuild lists the user's own human beads by epic, then the ones waiting on someone, one group per who.
 func (v *inboxView) Rebuild(a *App) {
-	var list []*bd.Issue
+	var mine []*bd.Issue
+	waiting := map[string][]*bd.Issue{}
 	for _, is := range a.snap.Issues {
-		if isHuman(is) && (v.showClosed || !is.Closed()) && a.machineMatch(is) {
-			list = append(list, is)
+		if !isHuman(is) || is.Closed() && !v.showClosed || !a.machineMatch(is) {
+			continue
+		}
+		if w := waitingOn(is); w != "" {
+			waiting[w] = append(waiting[w], is)
+		} else {
+			mine = append(mine, is)
 		}
 	}
-	v.SetRows(groupByEpic(a, list))
+	rows := groupByEpic(a, mine)
+	for _, w := range slices.Sorted(maps.Keys(waiting)) {
+		if len(rows) > 0 {
+			rows = append(rows, row{spacer: true})
+		}
+		byPriority(waiting[w])
+		rows = append(rows, row{header: sWarn.Render(icMeeting + " waiting on " + w)})
+		for _, is := range waiting[w] {
+			rows = append(rows, row{issue: is, indent: 1})
+		}
+	}
+	v.SetRows(rows)
 }
 
 func (v *inboxView) Update(a *App, k tea.KeyPressMsg) (bool, tea.Cmd) {
@@ -522,25 +547,39 @@ func (v *inboxView) Update(a *App, k tea.KeyPressMsg) (bool, tea.Cmd) {
 			})
 		}
 		return true, nil
+	case "w":
+		if is == nil || is.Closed() || !isHuman(is) {
+			return true, flash("select a pending human bead")
+		}
+		a.modal = a.waitingPicker(is)
+		return true, nil
 	}
 	return v.HandleKey(k.String()), nil
 }
 
 func (v *inboxView) Render(a *App, w, h int) string {
-	n := 0
+	n, m := 0, 0
 	for _, r := range v.rows {
 		if r.issue != nil && !r.isHeader() {
-			n++
+			if waitingOn(r.issue) != "" {
+				m++
+			} else {
+				n++
+			}
 		}
 	}
 	what := "waiting on you"
 	if v.showClosed {
 		what = "incl. handled"
 	}
-	top := header(a, w, sDim.Render(fmt.Sprintf("%d %s", n, what)))
+	chips := []string{sDim.Render(fmt.Sprintf("%d %s", n, what))}
+	if m > 0 {
+		chips = append(chips, sDim.Render(fmt.Sprintf("%s %d for meetings", icMeeting, m)))
+	}
+	top := header(a, w, chips...)
 	return strings.Join(top, "\n") + "\n" + v.listView.Render(a, w, h-len(top))
 }
 
 func (v *inboxView) Hints() []string {
-	return []string{"r respond", "X dismiss", "M machine", "H handled"}
+	return []string{"r respond", "X dismiss", "w waiting on", "M machine", "H handled"}
 }

@@ -45,6 +45,7 @@ const (
 	icMachine = "\uf108" // desktop
 	icStatus  = "\uf1de" // sliders
 	icInbox   = "\uf0e0" // envelope
+	icMeeting = "\uf0c0" // users
 	icWorking = "\uf04b" // play
 	icWaitBg  = "\uf252" // hourglass
 	icSpawn   = "\uf0e8" // sitemap

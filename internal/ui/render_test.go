@@ -229,6 +229,51 @@ func TestNowShowsLiveAgentForClaimedBead(t *testing.T) {
 	}
 }
 
+func TestInboxSplitsMeetings(t *testing.T) {
+	a := New(bd.Client{Dir: t.TempDir()})
+	a.state, a.host = defaultState(), "u-host"
+	a.Update(tea.WindowSizeMsg{Width: 140, Height: 30})
+	issues := fixture()
+	issues[3].Labels = []string{"human"}
+	issues[2].Labels = []string{"human", "waiting:alice", "waiting:carol"}
+	a.Update(snapshotMsg{Load: bd.Load{Issues: issues, Full: true}, gen: a.gen})
+	inbox := a.views[a.viewIndex("Inbox")].(*inboxView)
+	var got []string
+	for _, r := range inbox.rows {
+		if r.issue != nil && !r.isHeader() {
+			got = append(got, r.issue.ID)
+		} else if strings.Contains(r.header, "alice") {
+			got = append(got, "alice")
+		}
+	}
+	if strings.Join(got, ",") != "t-a.3,alice,t-a.2" { // first waiting label groups it
+		t.Fatalf("inbox rows: %v, want own bead, then alice's group", got)
+	}
+	if a.pendingHuman() != 1 {
+		t.Fatalf("badge counts meeting beads: %d", a.pendingHuman())
+	}
+	a.active = a.viewIndex("Inbox")
+	for range inbox.rows {
+		if is := inbox.Selected(); is != nil && is.ID == "t-a.2" {
+			break
+		}
+		inbox.HandleKey("j")
+	}
+	if is := inbox.Selected(); is == nil || is.ID != "t-a.2" {
+		t.Fatalf("cannot select t-a.2 in the inbox: %+v", is)
+	}
+	inbox.Update(a, tea.KeyPressMsg{Code: 'w', Text: "w"})
+	a.modal.onSubmit([]string{"Bob Smith"})
+	if l := a.snap.ByID["t-a.2"].Labels; strings.Join(l, ",") != "human,waiting:bob-smith" {
+		t.Fatalf("w should replace the waiting label: %v", l)
+	}
+	inbox.Update(a, tea.KeyPressMsg{Code: 'w', Text: "w"})
+	a.modal.onSubmit([]string{""})
+	if waitingOn(a.snap.ByID["t-a.2"]) != "" || a.pendingHuman() != 2 {
+		t.Fatalf("clearing should hand the bead back: %v, badge %d", a.snap.ByID["t-a.2"].Labels, a.pendingHuman())
+	}
+}
+
 func TestInboxFollowsMachineFilter(t *testing.T) {
 	a := New(bd.Client{Dir: t.TempDir()})
 	a.state, a.host = defaultState(), "u-host"
