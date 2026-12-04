@@ -38,8 +38,8 @@ type pulse struct {
 	tasks     map[string]string    // task id -> tool_use id, for TaskStop
 	waiters   map[string]bool      // background Bash tool_use ids that only wait on a condition
 	calls     map[string]string    // tool_use id -> tool name of Bash and Agent calls awaiting their result
-	enqueues  map[string]string    // tool_use id -> tsp queue ("cpu" or "gpu"), for Bash calls that queue a job
-	jobs      map[string]time.Time // "<queue>:<job id>" -> queued at, until tsp lists it finished
+	enqueues  map[string]string    // tool_use id -> "cpu" (tspn) or "gpu" (tspg), for Bash calls that queue a job
+	jobs      map[string]time.Time // "<queue>:<job id>" -> queued at, until squeue no longer lists it
 	turnStart time.Time            // first entry of the current or latest turn, whatever started it
 	turnEnd   time.Time            // latest finished turn
 	last      time.Time            // latest entry
@@ -325,38 +325,37 @@ func (p *pulse) queued(q, out string, at time.Time) {
 	}
 }
 
-// settleJobs drops the tsp jobs the queues list as finished or no longer list; a queue that cannot be
-// listed keeps its jobs.
+// settleJobs drops the queued jobs squeue no longer lists; when squeue cannot be listed, every job stays.
 func settleJobs(ps map[string]pulse) {
-	lists := map[string]map[string]string{}
+	var states map[string]string
 	for _, p := range ps {
-		for k := range p.jobs {
-			q, _, _ := strings.Cut(k, ":")
-			if _, ok := lists[q]; !ok {
-				lists[q] = tspList(map[string]string{"cpu": "tsp", "gpu": "tspg"}[q])
-			}
+		if len(p.jobs) > 0 {
+			states = squeueStates()
+			break
 		}
+	}
+	if states == nil {
+		return
 	}
 	for _, p := range ps {
 		for k := range p.jobs {
-			q, id, _ := strings.Cut(k, ":")
-			if l := lists[q]; l != nil && (l[id] == "" || l[id] == "finished") {
+			if _, id, _ := strings.Cut(k, ":"); states[id] == "" {
 				delete(p.jobs, k)
 			}
 		}
 	}
 }
 
-// tspList maps each job id in a tsp queue to its state; nil when the queue cannot be listed.
-func tspList(bin string) map[string]string {
+// squeueStates maps each job id Slurm still lists to its state; nil when squeue fails.
+func squeueStates() map[string]string {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, bin, "-l").Output()
+	out, err := exec.CommandContext(ctx, "squeue", "-h", "-o", "%i %T").Output()
 	if err != nil {
 		return nil
 	}
 	states := map[string]string{}
-	for _, l := range strings.Split(string(out), "\n")[1:] {
+	for _, l := range strings.Split(string(out), "\n") {
 		if f := strings.Fields(l); len(f) >= 2 {
 			states[f[0]] = f[1]
 		}

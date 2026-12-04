@@ -157,7 +157,7 @@ func TestPulseTracksQueuedJobs(t *testing.T) {
 	}
 
 	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "tsp"), []byte("#!/bin/sh\nprintf 'ID State\\n7 running\\n8 finished\\n'\n"), 0o755); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "squeue"), []byte("#!/bin/sh\nprintf '7 RUNNING\\n'\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", dir)
