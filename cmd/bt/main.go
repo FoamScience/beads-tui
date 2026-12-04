@@ -7,6 +7,7 @@ import (
 	"maps"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -21,9 +22,11 @@ var version = "dev" // set by make via -ldflags
 
 const usage = `usage:
   bt                  open the TUI
-  bt triage [--json] [--machine [<host>|all]]
+  bt triage [--json] [--machine [<host>|all]] [--aging-days <n>]
                       print hygiene violations (JSON for agents); --machine keeps
-                      beads of this host (or <host>) plus unlabelled ones
+                      beads of this host (or <host>) plus unlabelled ones; the
+                      aging sections list open P1-P3 beads created <n> (default 14)
+                      or more days ago, labelled for the machine
   bt goals [--json]   print the current goal cycle's goals, items, states and scores
                       from goals.toml (BT_GOALS overrides its path)
   bt dispatch         start a session per allowed bead, one bead per lane at a time;
@@ -47,11 +50,11 @@ func main() {
 	case os.Args[1] == "--version" || os.Args[1] == "version":
 		fmt.Println("bt", version)
 	case os.Args[1] == "triage":
-		asJSON, machine, err := triageArgs(os.Args[2:])
+		asJSON, machine, days, err := triageArgs(os.Args[2:])
 		if err != nil {
 			fail(err)
 		}
-		if err := triage(c, asJSON, machine); err != nil {
+		if err := triage(c, asJSON, machine, days); err != nil {
 			fail(err)
 		}
 	case os.Args[1] == "goals":
@@ -129,13 +132,21 @@ type triageRule struct {
 	Issues []triageIssue `json:"issues"`
 }
 
-// triageArgs parses [--json] [--machine [<host>|all]]; a bare --machine means this host.
-func triageArgs(args []string) (asJSON bool, machine string, err error) {
-	machine = bd.AllMachines
+// triageArgs parses [--json] [--machine [<host>|all]] [--aging-days <n>]; a bare --machine means this host.
+func triageArgs(args []string) (asJSON bool, machine string, days int, err error) {
+	machine, days = bd.AllMachines, bd.DefaultAgingDays
 	for i := 0; i < len(args); i++ {
 		switch args[i] {
 		case "--json":
 			asJSON = true
+		case "--aging-days":
+			if i+1 == len(args) {
+				return false, "", 0, fmt.Errorf("%s", usage)
+			}
+			i++
+			if days, err = strconv.Atoi(args[i]); err != nil || days < 0 {
+				return false, "", 0, fmt.Errorf("--aging-days: want a whole number of days, got %q", args[i])
+			}
 		case "--machine":
 			machine, _ = os.Hostname()
 			if i+1 < len(args) && !strings.HasPrefix(args[i+1], "-") {
@@ -143,13 +154,13 @@ func triageArgs(args []string) (asJSON bool, machine string, err error) {
 				machine = args[i]
 			}
 		default:
-			return false, "", fmt.Errorf("%s", usage)
+			return false, "", 0, fmt.Errorf("%s", usage)
 		}
 	}
-	return asJSON, machine, nil
+	return asJSON, machine, days, nil
 }
 
-func triage(c bd.Client, asJSON bool, machine string) error {
+func triage(c bd.Client, asJSON bool, machine string, days int) error {
 	issues, err := c.List()
 	if err != nil {
 		return err
@@ -164,7 +175,7 @@ func triage(c bd.Client, asJSON bool, machine string) error {
 	}
 	known := slices.Sorted(maps.Keys(machines))
 	var rules []triageRule
-	for _, r := range s.Triage() {
+	for _, r := range append(s.Aging(machine, days, time.Now()), s.Triage()...) {
 		r.Issues = slices.DeleteFunc(r.Issues, func(is *bd.Issue) bool { return !is.OnMachine(machine) })
 		tr := triageRule{Rule: r.ID, Name: r.Name, Count: len(r.Issues), Issues: []triageIssue{}}
 		for _, is := range r.Issues {

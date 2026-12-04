@@ -1,6 +1,7 @@
 package bd
 
 import (
+	"fmt"
 	"sort"
 	"strings"
 	"time"
@@ -27,9 +28,6 @@ var TriageRules = []TriageRule{
 	}},
 	{"not-under-epic", "not under an epic", "bd update {id} --parent <epic-id>", "", func(s *Snapshot, is *Issue) bool {
 		return !is.Closed() && is.IssueType != "epic" && s.Epic(is) == nil
-	}},
-	{"stale-in-progress", "in progress, idle 3+ days", "bd update {id} --status open|blocked|deferred, or bd close {id}", "s", func(s *Snapshot, is *Issue) bool {
-		return is.Status == "in_progress" && time.Since(is.UpdatedAt) > 72*time.Hour
 	}},
 	{"closable-epic", "epic with every child closed", "bd close {id}", "c", func(s *Snapshot, is *Issue) bool {
 		if is.IssueType != "epic" || is.Closed() || len(s.Children[is.ID]) == 0 {
@@ -114,6 +112,41 @@ func (s *Snapshot) Measure(issues []*Issue, now time.Time) Hygiene {
 type TriageResult struct {
 	TriageRule
 	Issues []*Issue `json:"issues"`
+}
+
+// DefaultAgingDays is how old an open bead must be before Aging lists it, unless told otherwise.
+const DefaultAgingDays = 14
+
+// Aging lists, one result per priority 1 to 3, the open non-epic beads created before local midnight
+// days ago and labelled machine:<machine>, or with any machine label when machine is AllMachines.
+// Unlabelled beads are left out. Issues are ordered by id.
+func (s *Snapshot) Aging(machine string, days int, now time.Time) []TriageResult {
+	y, m, d := now.AddDate(0, 0, -days).Date()
+	cutoff := time.Date(y, m, d, 0, 0, 0, 0, now.Location())
+	var hits [3][]*Issue
+	for _, is := range s.Issues {
+		if is.Priority >= 1 && is.Priority <= 3 && is.Status == "open" && is.IssueType != "epic" &&
+			is.CreatedAt.Before(cutoff) && labelledFor(is, machine) {
+			hits[is.Priority-1] = append(hits[is.Priority-1], is)
+		}
+	}
+	out := make([]TriageResult, 0, len(hits))
+	for i, h := range hits {
+		sort.SliceStable(h, func(i, j int) bool { return IDLess(h[i].ID, h[j].ID) })
+		out = append(out, TriageResult{TriageRule{
+			ID:   fmt.Sprintf("aging-p%d", i+1),
+			Name: fmt.Sprintf("P%d open, created %dd+ ago", i+1, days),
+			Fix:  "bd update {id} --status in_progress|deferred, or bd close {id}",
+			Key:  "s",
+		}, h})
+	}
+	return out
+}
+
+// labelledFor tells whether is carries machine:<machine>, or any machine label when machine is AllMachines.
+func labelledFor(is *Issue, machine string) bool {
+	l := is.LabelWithPrefix("machine:")
+	return l != "" && (machine == AllMachines || l == machine)
 }
 
 // Triage runs every rule; issues inside a rule are ordered by priority, then id.

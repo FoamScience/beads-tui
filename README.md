@@ -45,6 +45,7 @@ bt                  # open the TUI
 bt triage           # hygiene violations as a plain list
 bt triage --json    # the same, for a cleanup agent
 bt triage --machine # only this host's beads (plus unlabelled); --machine <host>|all
+bt triage --aging-days 7 # aging sections: open P1-P3 created 7+ days ago (default 14)
 bt goals [--json]   # the current goal cycle: goals, items, states and scores
 ```
 

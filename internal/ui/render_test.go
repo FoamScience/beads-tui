@@ -405,6 +405,58 @@ func TestTriageHygieneFollowsMachineFilter(t *testing.T) {
 	}
 }
 
+func TestTriageAgingFollowsMachineFilterAndDays(t *testing.T) {
+	a := New(bd.Client{Dir: t.TempDir()})
+	a.state, a.host = defaultState(), "u-host"
+	old := time.Now().AddDate(0, 0, -20)
+	issues := append(fixture(),
+		bd.Issue{ID: "t-g1", Title: "Aging here", IssueType: "task", Status: "open", Priority: 2, CreatedAt: old, UpdatedAt: time.Now(), Labels: []string{"machine:u-host"}},
+		bd.Issue{ID: "t-g2", Title: "Aging there", IssueType: "task", Status: "open", Priority: 3, CreatedAt: old, UpdatedAt: time.Now(), Labels: []string{"machine:other"}},
+		bd.Issue{ID: "t-g3", Title: "Aging nowhere", IssueType: "task", Status: "open", Priority: 1, CreatedAt: old, UpdatedAt: time.Now()},
+	)
+	a.Update(snapshotMsg{Load: bd.Load{Issues: issues, Full: true}, gen: a.gen})
+	v := a.views[a.viewIndex("Triage")].(*triageView)
+	under := func(section string) (ids []string) {
+		in := false
+		for _, r := range rowsOf(v) {
+			switch {
+			case r.header != "":
+				in = strings.Contains(ansi.Strip(r.header), section)
+			case in && r.issue != nil:
+				ids = append(ids, r.issue.ID)
+			}
+		}
+		return ids
+	}
+	if got := under("P2 open, created 14d+ ago"); len(got) != 1 || got[0] != "t-g1" {
+		t.Errorf("this machine P2: %v", got)
+	}
+	if got := under("P1 open, created"); len(got) != 0 {
+		t.Errorf("unlabelled bead aging: %v", got)
+	}
+	a.state.Machine = "other"
+	a.rebuild()
+	if got := under("P3 open, created 14d+ ago"); len(got) != 1 || got[0] != "t-g2" {
+		t.Errorf("picker on other: %v", got)
+	}
+	a.state.Machine = ""
+	a.rebuild()
+	a.switchTo(a.viewIndex("Triage"))
+	press(a, "A")
+	if a.modal == nil {
+		t.Fatal("A opened no prompt")
+	}
+	a.modal.onSubmit([]string{"30"})
+	if a.state.AgingDays != 30 || len(under("P2 open, created 30d+ ago")) != 0 {
+		t.Errorf("30 days: state %d, P2 %v", a.state.AgingDays, under("P2 open"))
+	}
+	a.modal = nil
+	press(a, "A")
+	if cmd := a.modal.onSubmit([]string{"soon"}); cmd == nil || a.state.AgingDays != 30 {
+		t.Errorf("bad input kept no flash or changed days to %d", a.state.AgingDays)
+	}
+}
+
 func rowsOf(v View) []row {
 	switch x := v.(type) {
 	case *nowView:

@@ -18,6 +18,7 @@ type state struct {
 	BoardEpic   string   `json:"board_epic"`         // Board scope; "" shows every epic
 	MouseOff    bool     `json:"mouse_off"`          // leave the mouse to the terminal, so plain drags select text
 	Collapsed   []string `json:"dispatch_collapsed"` // bt dispatch lane groups folded shut
+	AgingDays   int      `json:"aging_days"`         // Triage lists open P1-P3 beads created this many days ago or more
 }
 
 func statePath() string {
@@ -29,7 +30,7 @@ func statePath() string {
 }
 
 func defaultState() *state {
-	return &state{NowStatuses: []string{"in_progress", "pinned", "hooked"}}
+	return &state{NowStatuses: []string{"in_progress", "pinned", "hooked"}, AgingDays: bd.DefaultAgingDays}
 }
 
 func loadState() *state {
