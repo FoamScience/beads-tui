@@ -20,6 +20,7 @@ func TestTriage(t *testing.T) {
 		"root-without-external-ref": {"x-loose"},
 		"root-without-estimate":     {"x-loose"},
 		"not-under-epic":            {"x-loose"},
+		"stale-in-progress":         {"x-e.1"},
 		"not-claimed-by-session":    {"x-e.1", "x-loose"},
 		"repo-task-without-refs":    {"x-e.1"},
 		"closable-epic":             nil,

@@ -131,10 +131,11 @@ A checklist of rule violations, each row fixable in place:
 | root bead without `external_ref` (wl key) | `x` pick from `wl list --json` |
 | root bead without `estimated_minutes` | `e` |
 | task with no parent epic | report only |
+| in_progress with no update for 3 days | `s` change status |
 | open epic whose children are all closed (same set as `bd epic close-eligible`) | `c` close |
 | code-touching task without `metadata.refs` | report only |
 
-The checklist opens with three aging sections, one each for P1, P2 and P3 (`s` change status): open, non-epic beads created before local midnight N days ago (`updated_at` is ignored). N is 14 by default; `A` changes it and the value is kept in `state.json` as `aging_days`. Unlike the other rules, these sections need an exact `machine:` label for the machine the `M` filter selects, so unlabelled beads never show. Under `all` they need any `machine:` label.
+The checklist opens with three aging sections, ahead of the rules above, one each for P1, P2 and P3 (`s` change status): open, non-epic beads created before local midnight N days ago (`updated_at` is ignored). N is 14 by default; `A` changes it and the value is kept in `state.json` as `aging_days`. Unlike the other rules, these sections need an exact `machine:` label for the machine the `M` filter selects, so unlabelled beads never show. Under `all` they need any `machine:` label.
 
 Rules come from the CLAUDE.md beads rules, so the TUI enforces the same contract agents are told to follow.
 

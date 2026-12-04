@@ -29,6 +29,9 @@ var TriageRules = []TriageRule{
 	{"not-under-epic", "not under an epic", "bd update {id} --parent <epic-id>", "", func(s *Snapshot, is *Issue) bool {
 		return !is.Closed() && is.IssueType != "epic" && s.Epic(is) == nil
 	}},
+	{"stale-in-progress", "in progress, idle 3+ days", "bd update {id} --status open|blocked|deferred, or bd close {id}", "s", func(s *Snapshot, is *Issue) bool {
+		return is.Status == "in_progress" && time.Since(is.UpdatedAt) > 72*time.Hour
+	}},
 	{"closable-epic", "epic with every child closed", "bd close {id}", "c", func(s *Snapshot, is *Issue) bool {
 		if is.IssueType != "epic" || is.Closed() || len(s.Children[is.ID]) == 0 {
 			return false
