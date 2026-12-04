@@ -11,19 +11,23 @@ func TestTriageArgs(t *testing.T) {
 		args    []string
 		json    bool
 		machine string
+		days    int
 		bad     bool
 	}{
-		{nil, false, "all", false},
-		{[]string{"--json"}, true, "all", false},
-		{[]string{"--machine"}, false, host, false},
-		{[]string{"--machine", "--json"}, true, host, false},
-		{[]string{"--json", "--machine", "box"}, true, "box", false},
-		{[]string{"--machine", "all"}, false, "all", false},
-		{[]string{"--bogus"}, false, "", true},
+		{nil, false, "all", 14, false},
+		{[]string{"--json"}, true, "all", 14, false},
+		{[]string{"--machine"}, false, host, 14, false},
+		{[]string{"--machine", "--json"}, true, host, 14, false},
+		{[]string{"--json", "--machine", "box"}, true, "box", 14, false},
+		{[]string{"--machine", "all"}, false, "all", 14, false},
+		{[]string{"--aging-days", "7", "--machine"}, false, host, 7, false},
+		{[]string{"--aging-days"}, false, "", 0, true},
+		{[]string{"--aging-days", "x"}, false, "", 0, true},
+		{[]string{"--bogus"}, false, "", 0, true},
 	} {
-		j, m, err := triageArgs(c.args)
-		if (err != nil) != c.bad || j != c.json || m != c.machine {
-			t.Errorf("%v: got %v %q %v", c.args, j, m, err)
+		j, m, d, err := triageArgs(c.args)
+		if (err != nil) != c.bad || j != c.json || m != c.machine || d != c.days {
+			t.Errorf("%v: got %v %q %d %v", c.args, j, m, d, err)
 		}
 	}
 }

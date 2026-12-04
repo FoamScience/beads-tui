@@ -131,13 +131,14 @@ A checklist of rule violations, each row fixable in place:
 | root bead without `external_ref` (wl key) | `x` pick from `wl list --json` |
 | root bead without `estimated_minutes` | `e` |
 | task with no parent epic | report only |
-| in_progress with no update for 3 days | `s` change status |
 | open epic whose children are all closed (same set as `bd epic close-eligible`) | `c` close |
 | code-touching task without `metadata.refs` | report only |
 
+The checklist opens with three aging sections, one each for P1, P2 and P3 (`s` change status): open, non-epic beads created before local midnight N days ago (`updated_at` is ignored). N is 14 by default; `A` changes it and the value is kept in `state.json` as `aging_days`. Unlike the other rules, these sections need an exact `machine:` label for the machine the `M` filter selects, so unlabelled beads never show. Under `all` they need any `machine:` label.
+
 Rules come from the CLAUDE.md beads rules, so the TUI enforces the same contract agents are told to follow.
 
-`bt triage --json` prints the same rules without opening the TUI, for handing to a cleanup agent: per rule an id, a count and the offending issues (id, title, status, type, priority, parent, epic, labels, external ref, estimate, updated time) plus a ready-to-edit `bd` fix command. Placeholders such as `<host>` stay unresolved, and `known_machines` lists the existing `machine:` labels so the agent picks the right one instead of defaulting to the current box. `--machine` narrows it the way the TUI filter does (this host, a named host, or `all`) and the JSON echoes the choice as `machine`. `bt triage` without `--json` prints a plain list.
+`bt triage --json` prints the same rules without opening the TUI, for handing to a cleanup agent: per rule an id, a count and the offending issues (id, title, status, type, priority, parent, epic, labels, external ref, estimate, updated time) plus a ready-to-edit `bd` fix command. Placeholders such as `<host>` stay unresolved, and `known_machines` lists the existing `machine:` labels so the agent picks the right one instead of defaulting to the current box. `--machine` narrows it the way the TUI filter does (this host, a named host, or `all`) and the JSON echoes the choice as `machine`. The aging sections come first as rules `aging-p1` to `aging-p3`, and `--aging-days <n>` sets their N (default 14). `bt triage` without `--json` prints a plain list.
 
 `bt goals --json` prints the current goal cycle (dates, elapsed and earned %, warnings such as points not summing to 100) and per goal its score, unaccepted-done share, behind flag and items with bead, title, state and acceptance date; without `--json` it prints the same as text.
 

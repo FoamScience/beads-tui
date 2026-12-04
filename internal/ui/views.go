@@ -5,6 +5,7 @@ import (
 	"maps"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -366,7 +367,7 @@ func (v *triageView) Rebuild(a *App) {
 	mine := slices.DeleteFunc(slices.Clone(a.snap.Issues), func(is *bd.Issue) bool { return !a.machineMatch(is) })
 	v.health = a.snap.Measure(mine, time.Now())
 	var rows []row
-	for _, r := range a.snap.Triage() {
+	for _, r := range append(a.snap.Aging(a.machineFilter(), a.state.AgingDays, time.Now()), a.snap.Triage()...) {
 		r.Issues = slices.DeleteFunc(r.Issues, func(is *bd.Issue) bool { return !a.machineMatch(is) })
 		if len(r.Issues) == 0 {
 			continue
@@ -387,6 +388,18 @@ func (v *triageView) Rebuild(a *App) {
 }
 
 func (v *triageView) Update(a *App, k tea.KeyPressMsg) (bool, tea.Cmd) {
+	if k.String() == "A" {
+		a.modal = newPrompt("List open P1-P3 beads created this many days ago or more", strconv.Itoa(a.state.AgingDays), func(s string) tea.Cmd {
+			n, err := strconv.Atoi(strings.TrimSpace(s))
+			if err != nil || n < 0 {
+				return flashErr(fmt.Errorf("aging days: want a whole number of days, got %q", s))
+			}
+			a.state.AgingDays = n
+			v.Rebuild(a)
+			return saveState(a)
+		})
+		return true, nil
+	}
 	return v.HandleKey(k.String()), nil
 }
 
@@ -456,7 +469,7 @@ func pct(n, of int) int {
 }
 
 func (v *triageView) Hints() []string {
-	return []string{"[/] rule", "M machine", "m set machine", "x ref", "e est"}
+	return []string{"[/] rule", "A aging days", "M machine", "m set machine", "x ref", "e est"}
 }
 
 // ---- Inbox ----

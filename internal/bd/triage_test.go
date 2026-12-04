@@ -20,7 +20,6 @@ func TestTriage(t *testing.T) {
 		"root-without-external-ref": {"x-loose"},
 		"root-without-estimate":     {"x-loose"},
 		"not-under-epic":            {"x-loose"},
-		"stale-in-progress":         {"x-e.1"},
 		"not-claimed-by-session":    {"x-e.1", "x-loose"},
 		"repo-task-without-refs":    {"x-e.1"},
 		"closable-epic":             nil,
@@ -32,6 +31,44 @@ func TestTriage(t *testing.T) {
 		}
 		if !slices.Equal(got, want[r.ID]) {
 			t.Errorf("%s: got %v want %v", r.ID, got, want[r.ID])
+		}
+	}
+}
+
+func TestAging(t *testing.T) {
+	now := time.Date(2026, 12, 4, 15, 0, 0, 0, time.Local)
+	before := time.Date(2026, 11, 19, 23, 59, 0, 0, time.Local)
+	onCutoff := time.Date(2026, 11, 20, 0, 0, 0, 0, time.Local)
+	h := []string{"machine:h"}
+	s := NewSnapshot([]Issue{
+		{ID: "x-1", Status: "open", IssueType: "task", Priority: 1, CreatedAt: before, Labels: h},
+		{ID: "x-2", Status: "open", IssueType: "task", Priority: 2, CreatedAt: before, Labels: h},
+		{ID: "x-3", Status: "open", IssueType: "bug", Priority: 3, CreatedAt: before, Labels: []string{"machine:o"}},
+		{ID: "x-new", Status: "open", IssueType: "task", Priority: 2, CreatedAt: onCutoff, Labels: h},
+		{ID: "x-epic", Status: "open", IssueType: "epic", Priority: 2, CreatedAt: before, Labels: h},
+		{ID: "x-ip", Status: "in_progress", IssueType: "task", Priority: 2, CreatedAt: before, Labels: h},
+		{ID: "x-p0", Status: "open", IssueType: "task", Priority: 0, CreatedAt: before, Labels: h},
+		{ID: "x-none", Status: "open", IssueType: "task", Priority: 2, CreatedAt: before},
+	})
+	for _, c := range []struct {
+		machine string
+		want    map[string][]string
+	}{
+		{"h", map[string][]string{"aging-p1": {"x-1"}, "aging-p2": {"x-2"}}},
+		{AllMachines, map[string][]string{"aging-p1": {"x-1"}, "aging-p2": {"x-2"}, "aging-p3": {"x-3"}}},
+	} {
+		rs := s.Aging(c.machine, 14, now)
+		if len(rs) != 3 || rs[1].Name != "P2 open, created 14d+ ago" {
+			t.Fatalf("%s: results %+v", c.machine, rs)
+		}
+		for _, r := range rs {
+			var got []string
+			for _, is := range r.Issues {
+				got = append(got, is.ID)
+			}
+			if !slices.Equal(got, c.want[r.ID]) {
+				t.Errorf("%s %s: got %v want %v", c.machine, r.ID, got, c.want[r.ID])
+			}
 		}
 	}
 }
