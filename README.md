@@ -49,7 +49,7 @@ bt triage --aging-days 7 # aging sections: open P1-P3 created 7+ days ago (defau
 bt goals [--json]   # the current goal cycle: goals, items, states and scores
 ```
 
-Inside the TUI, `?` lists every key. The tab row shows each view as a [Nerd Font](https://www.nerdfonts.com) icon with its key as a superscript, so the terminal needs a Nerd Font. Views: `1` Now, `2` Activity, `3` Inbox, `4` Backlog, `5` Memories, `6` Board, `7` Workflows, `8` Graph, `9` Triage, `0` Live, `@` Goals. `S` runs `bd sync`.
+Inside the TUI, `?` lists every key. The tab row shows each view as a [Nerd Font](https://www.nerdfonts.com) icon with its key as a superscript, so the terminal needs a Nerd Font. Views: `1` Now, `2` Activity, `3` Inbox, `4` Backlog, `5` Memories, `6` Board, `7` Workflows, `8` Graph, `9` Triage, `0` Live, `@` Goals. `S` runs `bd sync`. Activity also lists collisions (in-progress beads whose branches, worktrees or code refs touch the same files) and branches of closed beads ready to merge; see DESIGN.md.
 
 ## Develop
 
