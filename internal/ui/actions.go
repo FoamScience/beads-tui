@@ -183,6 +183,52 @@ func (a *App) action(k string) (tea.Cmd, bool) {
 			}
 			return a.update(ts, who+" deferred "+v, nil, "--defer", v)
 		})
+	case "F":
+		var from []string
+		var claims []bd.TextClaim
+		var desc []string
+		for _, t := range ts {
+			for _, c := range a.snap.TextClaims(t) {
+				from, claims = append(from, t.ID), append(claims, c)
+				desc = append(desc, a.shortID(t.ID)+" "+c.Phrase+" "+a.shortID(c.Target))
+			}
+		}
+		if len(claims) == 0 {
+			return flashErr(fmt.Errorf("%s names no unlinked duplicate or successor", who)), true
+		}
+		a.modal = newConfirm("Link "+strings.Join(desc, "; ")+"? Adds the dependency only, closes nothing", func() tea.Cmd {
+			cmds := make([]tea.Cmd, len(claims))
+			for i, c := range claims {
+				cmds[i] = a.write("link "+desc[i], nil, c.Args(from[i])...)
+			}
+			return tea.Sequence(cmds...)
+		})
+	case "P":
+		ts = slices.DeleteFunc(ts, func(t *bd.Issue) bool { return a.snap.ParentGone(t) == "" })
+		if len(ts) == 0 {
+			return flashErr(fmt.Errorf("%s: parent is live, nothing to reparent", who)), true
+		}
+		who = a.label(ts)
+		skip := map[string]bool{}
+		for _, t := range ts {
+			skip[t.ID] = true
+			for _, d := range a.openDescendants(t.ID) {
+				skip[d] = true
+			}
+		}
+		opts := []option{{"", "(close instead)"}}
+		for _, e := range a.snap.Issues {
+			if e.IssueType == "epic" && !e.Closed() && !skip[e.ID] {
+				opts = append(opts, option{e.ID, a.shortID(e.ID) + "  " + e.Title})
+			}
+		}
+		a.modal = newPicker("Parent for "+who, opts, func(p string) tea.Cmd {
+			if p == "" {
+				a.closeFlow(ts)
+				return nil
+			}
+			return a.update(ts, who+" under "+a.shortID(p), nil, "--parent", p)
+		})
 	case "y":
 		s := strings.Join(ids(ts), " ")
 		return tea.Batch(tea.SetClipboard(s), flash("copied "+s)), true

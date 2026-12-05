@@ -174,24 +174,7 @@ func triage(c bd.Client, asJSON bool, machine string, days int) error {
 		}
 	}
 	known := slices.Sorted(maps.Keys(machines))
-	var rules []triageRule
-	for _, r := range append(s.Aging(machine, days, time.Now()), s.Triage()...) {
-		r.Issues = slices.DeleteFunc(r.Issues, func(is *bd.Issue) bool { return !is.OnMachine(machine) })
-		tr := triageRule{Rule: r.ID, Name: r.Name, Count: len(r.Issues), Issues: []triageIssue{}}
-		for _, is := range r.Issues {
-			ti := triageIssue{
-				ID: is.ID, Title: is.Title, Status: is.Status, Type: is.IssueType, Priority: is.Priority,
-				Parent: is.Parent, Labels: is.Labels, ExternalRef: is.ExternalRef,
-				EstimatedMinutes: is.EstimatedMinutes, UpdatedAt: is.UpdatedAt,
-				Fix: strings.ReplaceAll(r.Fix, "{id}", is.ID),
-			}
-			if e := s.Epic(is); e != nil {
-				ti.Epic = e.ID
-			}
-			tr.Issues = append(tr.Issues, ti)
-		}
-		rules = append(rules, tr)
-	}
+	rules := triageRules(s, machine, days, time.Now())
 	if asJSON {
 		enc := json.NewEncoder(os.Stdout)
 		enc.SetIndent("", "  ")
@@ -208,6 +191,29 @@ func triage(c bd.Client, asJSON bool, machine string, days int) error {
 		fmt.Println()
 	}
 	return nil
+}
+
+// triageRules runs the aging sections and every triage rule over s, keeping the beads on machine.
+func triageRules(s *bd.Snapshot, machine string, days int, now time.Time) []triageRule {
+	var rules []triageRule
+	for _, r := range append(s.Aging(machine, days, now), s.Triage()...) {
+		r.Issues = slices.DeleteFunc(r.Issues, func(is *bd.Issue) bool { return !is.OnMachine(machine) })
+		tr := triageRule{Rule: r.ID, Name: r.Name, Count: len(r.Issues), Issues: []triageIssue{}}
+		for _, is := range r.Issues {
+			ti := triageIssue{
+				ID: is.ID, Title: is.Title, Status: is.Status, Type: is.IssueType, Priority: is.Priority,
+				Parent: is.Parent, Labels: is.Labels, ExternalRef: is.ExternalRef,
+				EstimatedMinutes: is.EstimatedMinutes, UpdatedAt: is.UpdatedAt,
+				Fix: r.FixFor(s, is),
+			}
+			if e := s.Epic(is); e != nil {
+				ti.Epic = e.ID
+			}
+			tr.Issues = append(tr.Issues, ti)
+		}
+		rules = append(rules, tr)
+	}
+	return rules
 }
 
 type goalItem struct {

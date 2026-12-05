@@ -134,6 +134,9 @@ A checklist of rule violations, each row fixable in place:
 | in_progress with no update for 3 days | `s` change status |
 | open epic whose children are all closed (same set as `bd epic close-eligible`) | `c` close |
 | code-touching task without `metadata.refs` | report only |
+| text says duplicate of / absorbed by / superseded by / folded into `<id>` of a known bead (open or closed), with no dependency (any type, either way, parent-child included) between the two; negated or conditional phrases, fenced code, quote lines, quoted text and sentences about a third bead are skipped | `F` confirm `bd dep add <bead> <id> --type duplicates` (duplicate of) or `--type supersedes` (the rest), every claim of every marked bead; links only, closes nothing |
+| open/in_progress bead whose parent is closed | `P` pick an open epic (not the bead or its descendants), or close |
+| open/in_progress bead whose parent is missing from the database | `P` as above |
 
 The checklist opens with three aging sections, ahead of the rules above, one each for P1, P2 and P3 (`s` change status): open, non-epic beads created before local midnight N days ago (`updated_at` is ignored). N is 14 by default; `A` changes it and the value is kept in `state.json` as `aging_days`. Unlike the other rules, these sections need an exact `machine:` label for the machine the `M` filter selects, so unlabelled beads never show. Under `all` they need any `machine:` label.
 
