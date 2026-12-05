@@ -68,11 +68,17 @@ type App struct {
 	w, h   int
 
 	detail      *detail
-	detailOpen  bool         // full-screen detail in narrow terminals
-	focusDetail bool         // keys go to the detail pane
-	override    *bd.Issue    // detail target picked from search or a link, outside the current view
-	search      *searchIndex // built on the first / after each snapshot
-	history     []string     // issues opened through detail links; "" stands for the view's selection
+	detailOpen  bool                // full-screen detail in narrow terminals
+	focusDetail bool                // keys go to the detail pane
+	override    *bd.Issue           // detail target picked from search or a link, outside the current view
+	search      *searchIndex        // built on the first / after each snapshot
+	relatedOf   map[string][]string // related bead ids per bead, for the detail pane; cleared with search
+	relatedBusy bool
+	relatedVer  int // bumped when a lookup lands, so the detail pane redraws
+	indexBusy   bool
+	snapGen     int      // bumped when the snapshot loads or a local edit changes indexed text; drops the index
+	editVer     int      // bumped on every rebuild, so the detail pane redraws linked marks and filters
+	history     []string // issues opened through detail links; "" stands for the view's selection
 
 	modal        *modal
 	help         bool
@@ -119,6 +125,7 @@ func New(client bd.Client) *App {
 		host:         host,
 		user:         os.Getenv("USER"),
 		detail:       newDetail(),
+		relatedOf:    map[string][]string{},
 		changed:      map[string]time.Time{},
 		marks:        map[string]bool{},
 		sessionNames: map[string]sessionInfo{},
@@ -198,7 +205,28 @@ func (a *App) write(desc string, mutate func(), args ...string) tea.Cmd {
 }
 
 func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	m, cmd := a.handle(msg)
+	return m, tea.Batch(cmd, a.backgroundCmd())
+}
+
+func (a *App) handle(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
+	case relatedMsg:
+		a.relatedBusy = false
+		if msg.gen == a.snapGen {
+			a.relatedOf[msg.id] = msg.ids
+			a.relatedVer++
+		}
+		return a, nil
+	case indexMsg:
+		a.indexBusy = false
+		if msg.gen == a.snapGen && a.search == nil {
+			a.search = msg.x
+			if a.modal != nil && a.modal.rank != nil {
+				a.modal.filter()
+			}
+		}
+		return a, nil
 	case tea.WindowSizeMsg:
 		a.w, a.h = msg.Width, msg.Height
 		return a, nil
@@ -373,7 +401,8 @@ func (a *App) setSnapshot(s *bd.Snapshot) {
 			delete(a.changed, id)
 		}
 	}
-	a.snap, a.search = s, nil
+	a.snap = s
+	a.dropIndex()
 	if len(s.Issues) > 0 {
 		a.prefix = strings.SplitN(s.Issues[0].ID, "-", 2)[0] + "-"
 	}
@@ -390,6 +419,7 @@ func (a *App) setSnapshot(s *bd.Snapshot) {
 }
 
 func (a *App) rebuild() {
+	a.editVer++
 	for _, v := range a.views {
 		v.Rebuild(a)
 	}
@@ -485,6 +515,8 @@ func (a *App) key(msg tea.KeyPressMsg) tea.Cmd {
 		case "Z":
 			a.toggleCollapse()
 			return nil
+		case "&":
+			return a.linkRelated()
 		case "/":
 			a.modal = newPrompt("Search in "+a.shortID(a.selected().ID), a.detail.pg.search, func(q string) tea.Cmd {
 				if q != "" && !a.detail.pg.Search(q) {
@@ -601,10 +633,8 @@ func (a *App) toggleCollapse() {
 
 func (a *App) searchModal() *modal {
 	opts := make([]option, 0, len(a.snap.Issues))
-	heads := make([]string, 0, len(a.snap.Issues))
 	for _, is := range a.snap.Issues {
 		opts = append(opts, option{value: is.ID, label: fmt.Sprintf("%s %s  %s  %s", statusGlyph[is.Status], a.shortID(is.ID), is.Title, strings.Join(is.Labels, " "))})
-		heads = append(heads, opts[len(opts)-1].label+" "+is.ID)
 	}
 	m := newPicker("", opts, func(id string) tea.Cmd {
 		a.override, a.history = a.snap.ByID[id], nil
@@ -615,11 +645,10 @@ func (a *App) searchModal() *modal {
 		return a.detail.loadComments(a, a.override)
 	})
 	m.input.Placeholder = "id, title, label or words from the body"
-	if a.search == nil {
-		a.search = newSearchIndex(a.snap.Issues, heads)
-	}
-	// bound here: a reload while the modal is open swaps the snapshot and clears a.search
-	index, issues := a.search, a.snap.Issues
+	m.wantsIndex = true
+	// bound here: a reload while the modal is open swaps the snapshot and clears a.search;
+	// until the background build for this snapshot lands, the plain substring filter stands in
+	index, issues, gen := a.search, a.snap.Issues, a.snapGen
 	// the M machine filter applies as on the list tabs; tab widens this search to every machine
 	wide := a.machineFilter() == allMachines
 	scope := func() {
@@ -628,11 +657,23 @@ func (a *App) searchModal() *modal {
 		} else {
 			m.title, m.toggle = "Search issues on "+machineHint(a), "all machines"
 		}
+		if index == nil {
+			m.title += sDim.Render("  indexing…")
+		}
 	}
 	scope()
 	m.onToggle = func() { wide = !wide; scope() }
 	m.rank = func(q string) []int {
-		ranked := index.rank(q)
+		if index == nil && a.search != nil && a.snapGen == gen {
+			index = a.search
+			scope()
+		}
+		var ranked []int
+		if index == nil {
+			ranked = m.substring() // options follow issues, so the indices line up
+		} else {
+			ranked = index.rank(q)
+		}
 		if wide {
 			return ranked
 		}

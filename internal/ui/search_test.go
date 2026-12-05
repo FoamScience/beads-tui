@@ -24,6 +24,14 @@ func searchFixture() *searchIndex {
 	return newSearchIndex(issues, heads)
 }
 
+// indexNow runs the background index build in place.
+func indexNow(a *App) *searchIndex {
+	if c := a.indexCmd(); c != nil {
+		a.Update(c())
+	}
+	return a.search
+}
+
 func TestSearchRanksSubstringHitsFirstThenBodyMatches(t *testing.T) {
 	x := searchFixture()
 	if got := x.rank(""); !slices.Equal(got, []int{0, 1, 2, 3, 4}) {
@@ -60,6 +68,7 @@ func TestSearchModalUsesTheIndex(t *testing.T) {
 	a := New(bd.Client{Dir: t.TempDir()})
 	a.state, a.host = defaultState(), "u-host"
 	a.Update(snapshotMsg{Load: bd.Load{Issues: fixture(), Full: true}, gen: a.gen})
+	indexNow(a)
 	m := a.searchModal()
 	if len(m.visible) != len(fixture()) {
 		t.Fatalf("empty search shows %d of %d", len(m.visible), len(fixture()))
@@ -76,6 +85,7 @@ func TestSearchFollowsMachineFilterUntilWidened(t *testing.T) {
 	a.state, a.host = defaultState(), "u-host"
 	a.state.Machine = "elsewhere"
 	a.Update(snapshotMsg{Load: bd.Load{Issues: fixture(), Full: true}, gen: a.gen})
+	indexNow(a)
 	m := a.searchModal()
 	for _, i := range m.visible {
 		if m.options[i].value == "t-a.1" {
@@ -99,6 +109,7 @@ func TestSearchSurvivesReloadWhileOpen(t *testing.T) {
 	a := New(bd.Client{Dir: t.TempDir()})
 	a.state, a.host = defaultState(), "u-host"
 	a.Update(snapshotMsg{Load: bd.Load{Issues: fixture(), Full: true}, gen: a.gen})
+	indexNow(a)
 	m := a.searchModal()
 	a.Update(snapshotMsg{Load: bd.Load{Issues: fixture()[:2], Full: true}, gen: a.gen})
 	if a.search != nil {
