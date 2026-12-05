@@ -39,7 +39,9 @@ type detail struct {
 
 	// links are the issues listed in the pane (children, deps), in screen order; tab walks them.
 	cand      []string // issue ids in build order, addressed by the markers left in the text
+	candRel   []bool   // per cand, whether it is a Related row
 	links     []string
+	linkRel   []bool
 	linkLines []int
 	linkSel   int // index into links, -1 for none
 }
@@ -87,8 +89,8 @@ func (d *detail) render(a *App, is *bd.Issue, w, h int) string {
 	if is.ID != d.id {
 		d.linkSel = -1
 	}
-	key := fmt.Sprintf("%s|%s|%s|%d|%s|%d|%d|%d|%v|%v|%v|%v|%d", is.ID, is.UpdatedAt, is.Status, is.Priority, is.ExternalRef, is.EstimatedMinutes,
-		w, len(cs), fetched && cs != nil, a.snap.Loaded, d.collapsed, d.dark, d.linkSel)
+	key := fmt.Sprintf("%s|%s|%s|%d|%s|%d|%d|%d|%v|%v|%v|%v|%d|%d|%d|%d", is.ID, is.UpdatedAt, is.Status, is.Priority, is.ExternalRef, is.EstimatedMinutes,
+		w, len(cs), fetched && cs != nil, a.snap.Loaded, d.collapsed, d.dark, d.linkSel, a.snapGen, a.relatedVer, a.editVer)
 	if key != d.key {
 		reset := is.ID != d.id
 		d.id, d.key = is.ID, key
@@ -97,10 +99,10 @@ func (d *detail) render(a *App, is *bd.Issue, w, h int) string {
 	return d.pg.View()
 }
 
-var detailSections = []string{"description", "design", "acceptance", "notes", "comments", "deps", "children", "refs", "sessions"}
+var detailSections = []string{"description", "design", "acceptance", "notes", "comments", "deps", "related", "children", "refs", "sessions"}
 
 func (d *detail) content(a *App, is *bd.Issue, w int) string {
-	d.cand = d.cand[:0]
+	d.cand, d.candRel = d.cand[:0], d.candRel[:0]
 	s := a.snap.Of(is)
 	var b strings.Builder
 	line := func(parts ...string) { b.WriteString(" " + strings.Join(parts, "  ") + "\n") }
@@ -179,6 +181,11 @@ func (d *detail) content(a *App, is *bd.Issue, w int) string {
 	section("notes", "Notes", d.notes(is.Notes, w))
 	section("comments", fmt.Sprintf("Comments (%d)", is.CommentCount), d.commentsBody(is, w))
 	section("deps", "Dependencies", d.deps(a, is, w))
+	related := "folded" // a folded section draws only its header, so skip the lookup
+	if !d.collapsed["related"] {
+		related = d.related(a, is, w)
+	}
+	section("related", "Related (& link)", related)
 	section("children", "Children", d.children(a, is, w))
 	section("refs", "Refs", refsBody(is))
 	section("sessions", "Agent sessions", sessionsBody(a, is))
@@ -381,19 +388,26 @@ var linkMarker = regexp.MustCompile("[\U000F0000-\U000FFFFD]")
 
 // mark leaves a one-cell placeholder that resolveLinks turns into the link cursor or a space.
 func (d *detail) mark(id string) string {
-	d.cand = append(d.cand, id)
+	d.cand, d.candRel = append(d.cand, id), append(d.candRel, false)
 	return string(rune(linkBase + len(d.cand) - 1))
+}
+
+func (d *detail) markRelated(id string) string {
+	m := d.mark(id)
+	d.candRel[len(d.candRel)-1] = true
+	return m
 }
 
 // resolveLinks records which links made it on screen (collapsed sections drop theirs) and draws the cursor.
 func (d *detail) resolveLinks(content string) string {
-	d.links, d.linkLines = d.links[:0], d.linkLines[:0]
+	d.links, d.linkLines, d.linkRel = d.links[:0], d.linkLines[:0], d.linkRel[:0]
 	lines := strings.Split(content, "\n")
 	for i, l := range lines {
 		lines[i] = linkMarker.ReplaceAllStringFunc(l, func(m string) string {
 			n := int([]rune(m)[0]) - linkBase
 			d.links = append(d.links, d.cand[n])
 			d.linkLines = append(d.linkLines, i)
+			d.linkRel = append(d.linkRel, d.candRel[n])
 			if len(d.links)-1 == d.linkSel {
 				return sAccent.Render("▸")
 			}
@@ -429,6 +443,22 @@ func (d *detail) selectedLink() string {
 	}
 	for i, l := range d.linkLines {
 		if l == d.pg.row {
+			return d.links[i]
+		}
+	}
+	return ""
+}
+
+// selectedRelated is selectedLink limited to rows of the Related section.
+func (d *detail) selectedRelated() string {
+	if d.linkSel >= 0 && d.linkSel < len(d.links) {
+		if d.linkRel[d.linkSel] {
+			return d.links[d.linkSel]
+		}
+		return ""
+	}
+	for i, l := range d.linkLines {
+		if l == d.pg.row && d.linkRel[i] {
 			return d.links[i]
 		}
 	}

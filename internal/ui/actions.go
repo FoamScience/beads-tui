@@ -272,6 +272,8 @@ func (a *App) createChild(sel *bd.Issue) tea.Cmd {
 		})
 		return nil
 	})
+	a.modal.body = a.duplicateBody(a.modal)
+	a.modal.wantsIndex = true
 	return nil
 }
 
@@ -397,7 +399,11 @@ func parseDate(v string) (string, error) {
 func (a *App) mut(id string, f func(*bd.Issue)) func() {
 	return func() {
 		if is := a.snap.Find(id); is != nil {
+			before := indexedText(is)
 			f(is)
+			if indexedText(is) != before {
+				a.dropIndex()
+			}
 		}
 	}
 }

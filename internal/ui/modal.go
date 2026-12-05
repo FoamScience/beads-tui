@@ -30,6 +30,8 @@ type modal struct {
 	toggle   string                   // hint for tab, which runs onToggle and filters again
 	onToggle func()
 	onSubmit func(values []string) tea.Cmd
+
+	wantsIndex bool // keeps the background search index build going while open
 }
 
 func newPrompt(title, initial string, onSubmit func(string) tea.Cmd) *modal {
@@ -72,15 +74,20 @@ func (m *modal) filter() {
 	if m.rank != nil {
 		m.visible = m.rank(m.input.Value())
 	} else {
-		q := strings.ToLower(m.input.Value())
-		m.visible = m.visible[:0]
-		for i, o := range m.options {
-			if q == "" || strings.Contains(strings.ToLower(o.label+" "+o.value), q) {
-				m.visible = append(m.visible, i)
-			}
-		}
+		m.visible = m.substring()
 	}
 	m.cursor = clamp(m.cursor, 0, max(len(m.visible)-1, 0))
+}
+
+func (m *modal) substring() []int {
+	q := strings.ToLower(m.input.Value())
+	var out []int
+	for i, o := range m.options {
+		if q == "" || strings.Contains(strings.ToLower(o.label+" "+o.value), q) {
+			out = append(out, i)
+		}
+	}
+	return out
 }
 
 // update returns done=true when the modal should close, with the cmd to run.

@@ -1,7 +1,10 @@
 package ui
 
 import (
+	"cmp"
+	"maps"
 	"math"
+	"slices"
 	"sort"
 	"strings"
 	"unicode"
@@ -13,6 +16,8 @@ import (
 // picker label contains the raw query (id, title or label substring) come first, so
 // everything the old substring filter found still leads, followed by body matches.
 type searchIndex struct {
+	ids    []string
+	query  []map[string]float64       // per issue: its title, description and notes as term counts, the query for alike
 	heads  []string                   // lowercased picker row per issue, for substring hits
 	tf     map[string]map[int]float64 // term -> issue index -> weighted term frequency
 	length []float64
@@ -24,11 +29,18 @@ const (
 	bm25K1      = 1.5
 	bm25B       = 0.75
 	titleWeight = 2.0
+	alikeTerms  = 48 // an alike query keeps only its terms with the highest count*idf
 )
 
 func newSearchIndex(issues []*bd.Issue, heads []string) *searchIndex {
-	x := &searchIndex{heads: make([]string, len(issues)), tf: map[string]map[int]float64{}, length: make([]float64, len(issues))}
+	x := &searchIndex{ids: make([]string, len(issues)), query: make([]map[string]float64, len(issues)), heads: make([]string, len(issues)), tf: map[string]map[int]float64{}, length: make([]float64, len(issues))}
 	for i, is := range issues {
+		x.ids[i], x.query[i] = is.ID, map[string]float64{}
+		for _, text := range []string{is.Title, is.Description, is.Notes} {
+			for _, t := range searchTokens(text) {
+				x.query[i][t]++
+			}
+		}
 		x.heads[i] = strings.ToLower(heads[i])
 		x.add(i, is.Title, titleWeight)
 		x.add(i, is.Description, 1)
@@ -77,22 +89,16 @@ func (x *searchIndex) rank(q string) []int {
 		}
 		return all
 	}
-	scores := map[int]float64{}
 	words := searchTokens(q)
-	for i, w := range words {
-		postings := x.tf[w]
-		if typing && i == len(words)-1 {
-			postings = x.prefixPostings(w)
-		}
-		if len(postings) == 0 {
-			continue
-		}
-		idf := math.Log(1 + (float64(len(x.heads))-float64(len(postings))+0.5)/(float64(len(postings))+0.5))
-		for doc, tf := range postings {
-			norm := bm25K1 * (1 - bm25B + bm25B*x.length[doc]/x.avgLen)
-			scores[doc] += idf * tf * (bm25K1 + 1) / (tf + norm)
-		}
+	var prefix string
+	if typing && len(words) > 0 {
+		words, prefix = words[:len(words)-1], words[len(words)-1]
 	}
+	counts := map[string]float64{}
+	for _, w := range words {
+		counts[w]++
+	}
+	scores := x.score(counts, prefix)
 	var out []int
 	hit := map[int]bool{}
 	for i, h := range x.heads {
@@ -110,6 +116,81 @@ func (x *searchIndex) rank(q string) []int {
 		return scores[out[a]] > scores[out[b]]
 	})
 	return out
+}
+
+// score sums BM25 over the query terms, each weighted by its count in the query, in sorted
+// term order so near ties come out the same every time; prefix, if set, is one more term that
+// matches every indexed term starting with it.
+func (x *searchIndex) score(counts map[string]float64, prefix string) map[int]float64 {
+	scores := map[int]float64{}
+	add := func(postings map[int]float64, c float64) {
+		if len(postings) == 0 {
+			return
+		}
+		idf := x.idf(len(postings))
+		for doc, tf := range postings {
+			norm := bm25K1 * (1 - bm25B + bm25B*x.length[doc]/x.avgLen)
+			scores[doc] += c * idf * tf * (bm25K1 + 1) / (tf + norm)
+		}
+	}
+	for _, w := range slices.Sorted(maps.Keys(counts)) {
+		add(x.tf[w], counts[w])
+	}
+	if prefix != "" {
+		add(x.prefixPostings(prefix), 1)
+	}
+	return scores
+}
+
+func (x *searchIndex) idf(df int) float64 {
+	return math.Log(1 + (float64(len(x.heads))-float64(df)+0.5)/(float64(df)+0.5))
+}
+
+// alike ranks every other issue against doc's whole text (title, description, notes) as the
+// query, bounded to its alikeTerms most telling terms.
+func (x *searchIndex) alike(doc int) []int {
+	q := x.query[doc]
+	weight := func(t string) float64 { return q[t] * x.idf(len(x.tf[t])) }
+	terms := slices.SortedFunc(maps.Keys(q), func(s, t string) int {
+		if c := cmp.Compare(weight(t), weight(s)); c != 0 {
+			return c
+		}
+		return strings.Compare(s, t)
+	})
+	counts := map[string]float64{}
+	for _, t := range terms[:min(alikeTerms, len(terms))] {
+		counts[t] = q[t]
+	}
+	scores := x.score(counts, "")
+	out := make([]int, 0, len(scores))
+	for i, sc := range scores {
+		if i != doc && sc > 0 {
+			out = append(out, i)
+		}
+	}
+	sort.Slice(out, func(a, b int) bool {
+		if scores[out[a]] != scores[out[b]] {
+			return scores[out[a]] > scores[out[b]]
+		}
+		return out[a] < out[b]
+	})
+	return out
+}
+
+// related keeps doc's top n alike issues whose own alike list ranks doc within rev: a hub that
+// resembles everything ranks doc far down its own list and is dropped. Only the top n get the
+// reverse query, so this costs n+1 queries whatever the size of the index.
+func (x *searchIndex) related(doc, n, rev int) []int {
+	top := x.alike(doc)
+	top = top[:min(n, len(top))]
+	kept := top[:0:0]
+	for _, c := range top {
+		back := x.alike(c)
+		if i := slices.Index(back, doc); i >= 0 && i < rev {
+			kept = append(kept, c)
+		}
+	}
+	return kept
 }
 
 // prefixPostings merges the postings of every term starting with p, so the word still
