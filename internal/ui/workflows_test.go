@@ -217,3 +217,44 @@ func TestBeadBlockedByWispStaysOutOfReadyViews(t *testing.T) {
 		}
 	}
 }
+
+// TestDoneWispsShowSummary lists closed wisps in their own section without H and previews a
+// squashed one's digest, an unsquashed one's notes.
+func TestDoneWispsShowSummary(t *testing.T) {
+	a := New(bd.Client{Dir: t.TempDir()})
+	a.state, a.host = defaultState(), "u-host"
+	a.Update(tea.WindowSizeMsg{Width: 140, Height: 40})
+	now := time.Now()
+	issues := append(fixture(),
+		bd.Issue{ID: "t-wisp-1", Title: "patrol", IssueType: "molecule", Status: "open", Ephemeral: true, UpdatedAt: now},
+		bd.Issue{ID: "t-wisp-3", Title: "stage test", IssueType: "molecule", Status: "closed", Notes: "RESULT 84 failed", CloseReason: "all steps complete", Ephemeral: true, UpdatedAt: now},
+		bd.Issue{ID: "t-wisp-4", Parent: "t-wisp-3", Title: "launch", IssueType: "task", Status: "closed", Ephemeral: true, UpdatedAt: now},
+		bd.Issue{ID: "t-wisp-5", Title: "squashed run", IssueType: "molecule", Status: "closed", Notes: "stale notes", Ephemeral: true, UpdatedAt: now.Add(-time.Hour)},
+		bd.Issue{ID: "t-dig", Parent: "t-wisp-5", Title: "Digest: squashed run", IssueType: "task", Status: "closed", Description: "92 failed, 225 passed", UpdatedAt: now},
+	)
+	a.Update(snapshotMsg{Load: bd.Load{Issues: issues, Full: true}, gen: a.gen})
+	a.switchTo(a.viewIndex("Workflows"))
+	v := a.views[a.active].(*workflowsView)
+	v.Msg(a, molDataMsg{})
+	var got []string
+	for _, it := range v.items {
+		if it.header != "" {
+			got = append(got, "#"+it.header)
+		} else if it.issue != nil {
+			got = append(got, it.issue.ID)
+		}
+	}
+	if s := strings.Join(got, " "); !strings.Contains(s, "#Wisps t-wisp-1 #Done wisps t-wisp-3 t-wisp-5") {
+		t.Fatalf("sections %q: want the closed wisps under Done wisps, newest first", s)
+	}
+	preview := func(id string) string {
+		pickIssue(v, id)
+		return ansi.Strip(v.previewPane(a, 100, 30))
+	}
+	if out := preview("t-wisp-3"); !strings.Contains(out, "Summary") || !strings.Contains(out, "RESULT 84 failed") {
+		t.Fatalf("unsquashed done wisp should preview its notes:\n%s", out)
+	}
+	if out := preview("t-wisp-5"); !strings.Contains(out, "Digest "+a.shortID("t-dig")) || !strings.Contains(out, "92 failed, 225 passed") || strings.Contains(out, "stale notes") {
+		t.Fatalf("squashed done wisp should preview its digest:\n%s", out)
+	}
+}

@@ -152,9 +152,29 @@ func (v *workflowsView) previewPane(a *App, w, h int) string {
 		return v.renderPreview(a, w, h)
 	}
 	lines := molStatusLines(a, it, w)
+	if it.issue.Ephemeral && it.issue.Closed() {
+		lines = append(lines, wispSummary(a, it.issue, w)...)
+	}
 	lines = lines[:min(len(lines), max(h-minGraphRows, 1))]
 	head, rest, _ := strings.Cut(v.renderPreview(a, w, max(h-len(lines), 1)), "\n")
 	return head + "\n" + strings.Join(lines, "\n") + "\n" + rest
+}
+
+// wispSummary shows a done wisp's outcome: the description of the digest bd mol squash left
+// under it, else the root's notes, else its close reason.
+func wispSummary(a *App, is *bd.Issue, w int) []string {
+	head, text := "Summary", is.Notes
+	if ds := a.snap.Children[is.ID]; len(ds) > 0 {
+		head, text = "Digest "+a.shortID(ds[0].ID), ds[0].Description
+	}
+	if strings.TrimSpace(text) == "" {
+		text = is.CloseReason
+	}
+	lines := []string{"", " " + sSection.Render(head)}
+	for _, l := range strings.Split(ansi.Wordwrap(strings.TrimSpace(text), w-1, " "), "\n") {
+		lines = append(lines, " "+ansi.Truncate(l, w-1, "…"))
+	}
+	return lines
 }
 
 // molStatusLines lists progress, the current or next steps, open gates, gate-resume candidates
@@ -286,7 +306,9 @@ func (v *workflowsView) Rebuild(a *App) {
 	for i := range v.formulas {
 		v.items = append(v.items, molItem{formula: &v.formulas[i]})
 	}
-	mols, wisps := v.roots(a, a.snap), v.roots(a, a.snap.Ephemeral)
+	mols := v.roots(a, a.snap, func(is *bd.Issue) bool { return v.showClosed || !is.Closed() })
+	wisps := v.roots(a, a.snap.Ephemeral, func(is *bd.Issue) bool { return !is.Closed() })
+	done := v.roots(a, a.snap.Ephemeral, (*bd.Issue).Closed)
 	v.nMols, v.nWisps, v.nStale, v.nResume = len(mols), len(wisps), 0, 0
 	v.items = append(v.items, molItem{header: "Molecules"})
 	for _, is := range mols {
@@ -299,6 +321,12 @@ func (v *workflowsView) Rebuild(a *App) {
 	if len(wisps) > 0 {
 		v.items = append(v.items, molItem{header: "Wisps"})
 		for _, is := range wisps {
+			v.items = append(v.items, rootItem(a.snap.Ephemeral, is))
+		}
+	}
+	if len(done) > 0 {
+		v.items = append(v.items, molItem{header: "Done wisps"})
+		for _, is := range done {
 			v.items = append(v.items, rootItem(a.snap.Ephemeral, is))
 		}
 	}
@@ -324,11 +352,11 @@ func (v *workflowsView) Rebuild(a *App) {
 	v.move(0)
 }
 
-// roots lists the molecule or wisp roots in src that pass the machine filter, newest first.
-func (v *workflowsView) roots(a *App, src *bd.Snapshot) []*bd.Issue {
+// roots lists the molecule or wisp roots in src that pass the machine filter and keep, newest first.
+func (v *workflowsView) roots(a *App, src *bd.Snapshot, keep func(*bd.Issue) bool) []*bd.Issue {
 	var out []*bd.Issue
 	for _, is := range src.Issues {
-		if v.isMolRoot(a, is) && a.machineMatch(is) && (v.showClosed || !is.Closed()) {
+		if v.isMolRoot(a, is) && a.machineMatch(is) && keep(is) {
 			out = append(out, is)
 		}
 	}
