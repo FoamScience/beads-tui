@@ -31,6 +31,8 @@ type branchKey struct{ repo, branch string }
 type mergeHint struct {
 	id, branch, worktree, refRepo, repoLabel, lane string
 	sessions                                       []string
+	live                                           bool     // in progress: its files count for collisions
+	refs                                           []bd.Ref // code refs naming a file
 }
 
 // mergeInfo is an unmerged branch's but cliId ("" when not applied) and when but was asked, or why
@@ -44,9 +46,11 @@ type mergeInfo struct {
 var butCmd = "but"
 
 type mergesMsg struct {
-	of       map[string]branchKey    // bead id -> its branch, for beads whose repo resolved
-	unmerged map[branchKey]mergeInfo // branches whose work is not on their repo's target, or could not be checked
-	errs     map[string]string       // repo -> why none of its branches could be checked
+	of       map[string]branchKey         // bead id -> its branch, for beads whose repo resolved
+	unmerged map[branchKey]mergeInfo      // branches whose work is not on their repo's target, or could not be checked
+	errs     map[string]string            // repo -> why none of its branches could be checked
+	touches  map[string]map[repoPath]bool // in-progress bead id -> files it touches -> in its branch's diff (else refs only)
+	touchErr map[string]string            // in-progress bead id -> why its branch's diff could not be read
 }
 
 // mergeState is the last ready-to-merge scan and what the scans keep between runs.
@@ -61,9 +65,10 @@ type mergeState struct {
 
 // mergeScanner caches what does not change between scans; only the running scan touches it.
 type mergeScanner struct {
-	cwd    map[string]string  // session id -> the cwd its transcript records
-	root   map[string]string  // dir -> its repo's main checkout
-	merged map[[3]string]bool // repo, branch tip, target tip -> the tip's work is on the target
+	cwd    map[string]string      // session id -> the cwd its transcript records
+	root   map[string]string      // dir -> its repo's main checkout
+	merged map[[3]string]bool     // repo, branch tip, target tip -> the tip's work is on the target
+	diffs  map[[3]string][]string // repo, branch tip, target tip -> files the branch changed
 }
 
 // mergeScan starts a scan for branches of closed beads not yet on their repo's target, at most every mergeEvery.
@@ -74,7 +79,7 @@ func (a *App) mergeScan() tea.Cmd {
 	}
 	m.running, m.at, m.again = true, time.Now(), false
 	if m.sc == nil {
-		m.sc = &mergeScanner{cwd: map[string]string{}, root: map[string]string{}, merged: map[[3]string]bool{}}
+		m.sc = &mergeScanner{cwd: map[string]string{}, root: map[string]string{}, merged: map[[3]string]bool{}, diffs: map[[3]string][]string{}}
 	}
 	lanes := map[string]string{}
 	if a.lanes != nil {
@@ -82,7 +87,7 @@ func (a *App) mergeScan() tea.Cmd {
 			lanes[name] = l.Cwd
 		}
 	}
-	p := &pass{mergeScanner: m.sc, lanes: lanes, refs: map[string]*repoRefs{}}
+	p := &pass{mergeScanner: m.sc, lanes: lanes, refs: map[string]*repoRefs{}, targets: map[string]repoTarget{}}
 	hints := mergeHints(a.snap.Issues)
 	return func() tea.Msg { return p.scan(hints) }
 }
@@ -114,6 +119,16 @@ type branchMeta struct {
 	Refs     []bd.Ref `json:"refs"`
 }
 
+// hintMetaOf reads the metadata of a bead with a branch, or of an in-progress one with code refs.
+func hintMetaOf(is *bd.Issue) (branchMeta, bool) {
+	var m branchMeta
+	live := is.Status == "in_progress"
+	if !bytes.Contains(is.Metadata, []byte(`"branch"`)) && !(live && bytes.Contains(is.Metadata, []byte(`"refs"`))) || json.Unmarshal(is.Metadata, &m) != nil {
+		return m, false
+	}
+	return m, m.Branch != "" || live && len(m.Refs) > 0
+}
+
 func branchMetaOf(is *bd.Issue) (branchMeta, bool) {
 	var m branchMeta
 	if !bytes.Contains(is.Metadata, []byte(`"branch"`)) || json.Unmarshal(is.Metadata, &m) != nil || m.Branch == "" {
@@ -125,13 +140,20 @@ func branchMetaOf(is *bd.Issue) (branchMeta, bool) {
 func mergeHints(issues []*bd.Issue) []mergeHint {
 	var out []mergeHint
 	for _, is := range issues {
-		m, ok := branchMetaOf(is)
+		m, ok := hintMetaOf(is)
 		if !ok {
 			continue
 		}
-		h := mergeHint{id: is.ID, branch: m.Branch, worktree: m.Worktree, repoLabel: is.LabelWithPrefix("repo:"), lane: m.Lane}
+		h := mergeHint{id: is.ID, branch: m.Branch, worktree: m.Worktree, repoLabel: is.LabelWithPrefix("repo:"), lane: m.Lane, live: is.Status == "in_progress"}
 		if len(m.Refs) > 0 {
 			h.refRepo = m.Refs[0].Repo
+		}
+		if h.live {
+			for _, r := range m.Refs {
+				if r.File != "" {
+					h.refs = append(h.refs, r)
+				}
+			}
 		}
 		if h.lane == "" {
 			h.lane = is.LabelWithPrefix("lane:")
@@ -150,12 +172,21 @@ type pass struct {
 	lanes       map[string]string
 	transcripts map[string]string
 	refs        map[string]*repoRefs
+	targets     map[string]repoTarget
+}
+
+// repoTarget is what a repo's branches are checked against this scan.
+type repoTarget struct {
+	st  butState
+	tip string
+	err error
 }
 
 // repoRefs are a repo's branch tips as of this scan.
 type repoRefs struct {
 	sha       map[string]string // refname -> sha
 	worktrees map[string]string // worktree dir name -> its branch ref, as but names worktrees by dir
+	checkout  map[string]string // branch ref -> the worktree it is checked out in
 	err       error
 }
 
@@ -175,7 +206,7 @@ func (p *pass) refsOf(repo string) *repoRefs {
 	if r, ok := p.refs[repo]; ok {
 		return r
 	}
-	r := &repoRefs{sha: map[string]string{}, worktrees: map[string]string{}}
+	r := &repoRefs{sha: map[string]string{}, worktrees: map[string]string{}, checkout: map[string]string{}}
 	p.refs[repo] = r
 	list, err := gitOut(repo, "for-each-ref", "--format=%(refname) %(objectname)", "refs/heads", "refs/remotes/origin")
 	if err != nil {
@@ -195,20 +226,25 @@ func (p *pass) refsOf(repo string) *repoRefs {
 	dir := ""
 	for _, l := range strings.Split(wl, "\n") {
 		if d, ok := strings.CutPrefix(l, "worktree "); ok {
-			dir = filepath.Base(d)
+			dir = d
 		} else if ref, ok := strings.CutPrefix(l, "branch "); ok {
-			r.worktrees[dir] = ref
+			r.worktrees[filepath.Base(dir)] = ref
+			r.checkout[ref] = dir
 		}
 	}
 	return r
 }
 
 func (p *pass) scan(hints []mergeHint) mergesMsg {
-	out := mergesMsg{of: map[string]branchKey{}, unmerged: map[branchKey]mergeInfo{}, errs: map[string]string{}}
+	out := mergesMsg{of: map[string]branchKey{}, unmerged: map[branchKey]mergeInfo{}, errs: map[string]string{},
+		touches: map[string]map[repoPath]bool{}, touchErr: map[string]string{}}
 	byRepo := map[string]map[string]bool{}
 	for _, h := range hints {
 		repo := p.repoOf(h)
-		if repo == "" {
+		if h.live {
+			p.touched(h, repo, out)
+		}
+		if repo == "" || h.branch == "" {
 			continue
 		}
 		out.of[h.id] = branchKey{repo, h.branch}
@@ -304,23 +340,12 @@ func (sc *mergeScanner) rootOf(dir string) string {
 // tip is left out, since nothing says what it held. bmerge rebase-merges, so a tip counts as merged
 // when git cherry finds every patch upstream.
 func (p *pass) checkRepo(repo string, branches map[string]bool, out mergesMsg) {
-	st, err := readBut(repo)
-	if err != nil {
-		out.errs[repo] = err.Error()
+	t := p.targetOf(repo)
+	if t.err != nil {
+		out.errs[repo] = t.err.Error()
 		return
 	}
-	target := st.target
-	if !st.managed {
-		for _, r := range []string{"refs/remotes/origin/HEAD", "refs/remotes/origin/main"} {
-			if target, _ = gitOut(repo, "rev-parse", "-q", "--verify", r+"^{commit}"); target != "" {
-				break
-			}
-		}
-	}
-	if target == "" {
-		out.errs[repo] = "no target: neither origin/HEAD nor origin/main"
-		return
-	}
+	st, target := t.st, t.tip
 	refs := p.refsOf(repo)
 	if refs.err != nil {
 		out.errs[repo] = refs.err.Error()
@@ -357,6 +382,31 @@ func (p *pass) checkRepo(repo string, branches map[string]bool, out mergesMsg) {
 	}
 }
 
+// targetOf reads the repo's target once per scan: gitbutler's where it manages the repo, else
+// origin/HEAD, else origin/main.
+func (p *pass) targetOf(repo string) repoTarget {
+	if t, ok := p.targets[repo]; ok {
+		return t
+	}
+	var t repoTarget
+	t.st, t.err = readBut(repo)
+	if t.err == nil {
+		t.tip = t.st.target
+		if !t.st.managed {
+			for _, r := range []string{"refs/remotes/origin/HEAD", "refs/remotes/origin/main"} {
+				if t.tip, _ = gitOut(repo, "rev-parse", "-q", "--verify", r+"^{commit}"); t.tip != "" {
+					break
+				}
+			}
+		}
+		if t.tip == "" {
+			t.err = errors.New("no target: neither origin/HEAD nor origin/main")
+		}
+	}
+	p.targets[repo] = t
+	return t
+}
+
 // isMerged caches only verdicts: a failed git call is returned, never read as merged or kept.
 func (sc *mergeScanner) isMerged(repo, tip, target string) (bool, error) {
 	k := [3]string{repo, tip, target}
@@ -387,13 +437,14 @@ type butState struct {
 	read    time.Time         // when but was asked: the ids are no newer
 	target  string            // tip of the target branch
 	ids     map[string]string // applied branch name -> cliId
+	base    map[string]string // applied branch name -> the branch beneath it in its stack
 }
 
 // readBut asks but only in repos gitbutler manages, so but never sets one up. The target is the
 // upstream tip but reports, else the workspace's merge base; a failed or targetless status is an
 // error, never a fallback to origin/HEAD.
 func readBut(repo string) (butState, error) {
-	st := butState{ids: map[string]string{}}
+	st := butState{ids: map[string]string{}, base: map[string]string{}}
 	if _, err := os.Stat(filepath.Join(repo, ".git", "gitbutler")); err != nil {
 		return st, nil
 	}
@@ -428,8 +479,11 @@ func readBut(repo string) (butState, error) {
 		return st, errors.New("but status --json: no target commit")
 	}
 	for _, k := range s.Stacks {
-		for _, b := range k.Branches {
+		for i, b := range k.Branches {
 			st.ids[b.Name] = b.CliID
+			if i+1 < len(k.Branches) { // listed top of the stack first
+				st.base[b.Name] = k.Branches[i+1].Name
+			}
 		}
 	}
 	return st, nil
