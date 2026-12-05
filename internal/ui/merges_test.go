@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/FoamScience/beads-tui/internal/bd"
@@ -166,5 +167,35 @@ func TestMergeReadyShowsFailuresInsteadOfAGuess(t *testing.T) {
 	}
 	if len(sc.merged) != 0 {
 		t.Errorf("a failed check cached a verdict: %v", sc.merged)
+	}
+}
+
+func TestTriageListsOpenBeadsWhoseBranchMerged(t *testing.T) {
+	repo, git := mergeRepo(t, "landed", "pending", "done")
+	git("cherry-pick", "landed", "done")
+	git("update-ref", "refs/remotes/origin/main", "main")
+	claimed := time.Now().Add(-time.Hour)
+	issues := []bd.Issue{
+		{ID: "t-1", Title: "open, branch merged", Status: "open", StartedAt: &claimed, Metadata: branchIn(repo, "landed")},
+		{ID: "t-2", Title: "in progress, branch not merged", Status: "in_progress", StartedAt: &claimed, Metadata: branchIn(repo, "pending")},
+		{ID: "t-3", Title: "closed, branch merged", Status: "closed", StartedAt: &claimed, Metadata: branchIn(repo, "done")},
+	}
+	a := New(bd.Client{Dir: t.TempDir()})
+	a.state, a.host = defaultState(), "u-host"
+	a.Update(tea.WindowSizeMsg{Width: 150, Height: 40})
+	a.Update(snapshotMsg{Load: bd.Load{Issues: issues, Full: true}, gen: a.gen})
+	a.Update(a.mergeScan()())
+	var got []string
+	in := false
+	for _, r := range rowsOf(a.views[a.viewIndex("Triage")]) {
+		if r.header != "" {
+			in = strings.Contains(ansi.Strip(r.header), "branch already merged")
+		}
+		if in && r.issue != nil {
+			got = append(got, r.issue.ID)
+		}
+	}
+	if strings.Join(got, ",") != "t-1" {
+		t.Errorf("want only t-1 under the merged-branch rule, got %v", got)
 	}
 }
