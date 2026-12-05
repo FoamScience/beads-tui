@@ -144,3 +144,65 @@ func TestOnMachine(t *testing.T) {
 		}
 	}
 }
+
+func TestTriageTextClaimsAndOrphans(t *testing.T) {
+	s := NewSnapshot([]Issue{
+		{ID: "x-a", Status: "open", Description: "Duplicate of x-b, see there.", Notes: "folded into x-h"},
+		{ID: "x-b", Status: "open"},
+		{ID: "x-c", Status: "closed", CloseReason: "superseded by x-b",
+			Dependencies: []Dependency{{IssueID: "x-c", DependsOnID: "x-b", Type: "supersedes"}}},
+		{ID: "x-d", Status: "open", Notes: "folded into x-a"},
+		{ID: "x-e", Status: "closed", CloseReason: "Absorbed by `x-b`."},
+		{ID: "x-f", Status: "open", Description: "absorbed by x-gone; duplicate of x-f"},
+		{ID: "x-g", Status: "open", Description: "duplicate of x-b",
+			Dependencies: []Dependency{{IssueID: "x-g", DependsOnID: "x-b", Type: "related"}}},
+		{ID: "x-h", Status: "open"},
+		{ID: "x-k", Status: "open", Description: "duplicate of x-l.9, absorbed by x-l.1.2"},
+		{ID: "x-m", Status: "open", Description: "Duplicate of: bead MY-PROJ-ABC.1."},
+		{ID: "my-proj", Status: "open"},
+		{ID: "my-proj-abc.1", Status: "open"},
+		{ID: "x-n", Status: "open", Description: "Not a duplicate of x-b. If this is superseded by x-b we drop it. " +
+			"x-h was superseded by x-b.\n```\nduplicate of x-b\n```\n> folded into x-b\nSee \"duplicate of x-b\" and `folded into x-b`."},
+		{ID: "x-p", IssueType: "epic", Status: "closed"},
+		{ID: "x-p.1", Parent: "x-p", Status: "open",
+			Dependencies: []Dependency{{IssueID: "x-p.1", DependsOnID: "x-a", Type: "blocks"}}},
+		{ID: "x-p.2", Parent: "x-p", Status: "closed"},
+		{ID: "x-q.1", Parent: "x-q", Status: "in_progress"},
+		{ID: "x-l", IssueType: "epic", Status: "open"},
+		{ID: "x-l.1", Parent: "x-l", Status: "open"},
+		{ID: "x-l.2", Parent: "x-l", Status: "deferred"},
+	})
+	s.ByID["x-a"].Dependencies = append(s.ByID["x-a"].Dependencies, Dependency{IssueID: "x-a", DependsOnID: "x-d", Type: "related"})
+	want := map[string][]string{
+		"text-claimed-link":       {"x-a", "x-e", "x-m"},
+		"child-of-closed-parent":  {"x-p.1"},
+		"child-of-missing-parent": {"x-q.1"},
+	}
+	fixes := map[string]string{
+		"x-a":   "bd dep add x-a x-b --type duplicates && bd dep add x-a x-h --type supersedes",
+		"x-e":   "bd dep add x-e x-b --type supersedes",
+		"x-m":   "bd dep add x-m my-proj-abc.1 --type duplicates",
+		"x-p.1": "bd update x-p.1 --parent <epic-id>, or bd close x-p.1",
+	}
+	seen := map[string]bool{}
+	for _, r := range s.Triage() {
+		w, ok := want[r.ID]
+		if !ok {
+			continue
+		}
+		seen[r.ID] = true
+		var got []string
+		for _, is := range r.Issues {
+			got = append(got, is.ID)
+			if f, ok := fixes[is.ID]; ok && r.FixFor(s, is) != f {
+				t.Errorf("%s fix for %s: got %q want %q", r.ID, is.ID, r.FixFor(s, is), f)
+			}
+		}
+		if !slices.Equal(got, w) {
+			t.Errorf("%s: got %v want %v", r.ID, got, w)
+		}
+	}
+	if len(seen) != len(want) {
+		t.Errorf("rules missing: saw %v", seen)
+	}
+}
