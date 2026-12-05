@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -51,6 +52,8 @@ type mergesMsg struct {
 	errs     map[string]string            // repo -> why none of its branches could be checked
 	touches  map[string]map[repoPath]bool // in-progress bead id -> files it touches -> in its branch's diff (else refs only)
 	touchErr map[string]string            // in-progress bead id -> why its branch's diff could not be read
+	merged   map[branchKey]time.Time      // branches on their repo's target that no workspace or worktree holds -> their tip's committer time
+	where    map[string][3]string         // bead id -> the branch, worktree and first code ref repo the scan resolved it from
 }
 
 // mergeState is the last ready-to-merge scan and what the scans keep between runs.
@@ -106,6 +109,7 @@ func (a *App) mergesDone(msg mergesMsg) tea.Cmd {
 	m.mergesMsg, m.running, m.done = msg, false, time.Now()
 	cmd := a.mergeScan()
 	a.views[a.viewIndex("Activity")].Rebuild(a)
+	a.views[a.viewIndex("Triage")].Rebuild(a)
 	return cmd
 }
 
@@ -184,9 +188,10 @@ type repoTarget struct {
 
 // repoRefs are a repo's branch tips as of this scan.
 type repoRefs struct {
-	sha       map[string]string // refname -> sha
-	worktrees map[string]string // worktree dir name -> its branch ref, as but names worktrees by dir
-	checkout  map[string]string // branch ref -> the worktree it is checked out in
+	sha       map[string]string    // refname -> sha
+	worktrees map[string]string    // worktree dir name -> its branch ref, as but names worktrees by dir
+	checkout  map[string]string    // branch ref -> the worktree it is checked out in
+	when      map[string]time.Time // sha of a branch tip -> its committer time
 	err       error
 }
 
@@ -206,16 +211,19 @@ func (p *pass) refsOf(repo string) *repoRefs {
 	if r, ok := p.refs[repo]; ok {
 		return r
 	}
-	r := &repoRefs{sha: map[string]string{}, worktrees: map[string]string{}, checkout: map[string]string{}}
+	r := &repoRefs{sha: map[string]string{}, worktrees: map[string]string{}, checkout: map[string]string{}, when: map[string]time.Time{}}
 	p.refs[repo] = r
-	list, err := gitOut(repo, "for-each-ref", "--format=%(refname) %(objectname)", "refs/heads", "refs/remotes/origin")
+	list, err := gitOut(repo, "for-each-ref", "--format=%(refname) %(objectname) %(committerdate:unix)", "refs/heads", "refs/remotes/origin")
 	if err != nil {
 		r.err = err
 		return r
 	}
 	for _, l := range strings.Split(list, "\n") {
-		if ref, sha, ok := strings.Cut(l, " "); ok {
-			r.sha[ref] = sha
+		if f := strings.Fields(l); len(f) == 3 {
+			r.sha[f[0]] = f[1]
+			if s, err := strconv.ParseInt(f[2], 10, 64); err == nil {
+				r.when[f[1]] = time.Unix(s, 0)
+			}
 		}
 	}
 	wl, err := gitOut(repo, "worktree", "list", "--porcelain")
@@ -238,6 +246,7 @@ func (p *pass) refsOf(repo string) *repoRefs {
 func (p *pass) scan(hints []mergeHint) mergesMsg {
 	out := mergesMsg{of: map[string]branchKey{}, unmerged: map[branchKey]mergeInfo{}, errs: map[string]string{},
 		touches: map[string]map[repoPath]bool{}, touchErr: map[string]string{}}
+	out.merged, out.where = map[branchKey]time.Time{}, map[string][3]string{}
 	byRepo := map[string]map[string]bool{}
 	for _, h := range hints {
 		repo := p.repoOf(h)
@@ -248,6 +257,7 @@ func (p *pass) scan(hints []mergeHint) mergesMsg {
 			continue
 		}
 		out.of[h.id] = branchKey{repo, h.branch}
+		out.where[h.id] = [3]string{h.branch, h.worktree, h.refRepo}
 		if byRepo[repo] == nil {
 			byRepo[repo] = map[string]bool{}
 		}
@@ -365,6 +375,23 @@ func (p *pass) checkRepo(repo string, branches map[string]bool, out mergesMsg) {
 			continue
 		}
 		if merged {
+			_, held := st.ids[b]
+			if _, ok := refs.checkout["refs/heads/"+b]; ok {
+				held = true
+			}
+			if _, ok := refs.worktrees[b]; ok {
+				held = true
+			}
+			if !held && st.managed {
+				if wtIDs == nil && wtErr == nil {
+					wtIDs, wtErr = readButWorktrees(repo)
+				}
+				_, inWt := wtIDs[b]
+				held = inWt || wtErr != nil
+			}
+			if !held {
+				out.merged[k] = refs.when[tip]
+			}
 			continue
 		}
 		id, ok := st.ids[b]

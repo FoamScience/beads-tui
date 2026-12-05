@@ -368,7 +368,7 @@ func (v *triageView) Rebuild(a *App) {
 	mine := slices.DeleteFunc(slices.Clone(a.snap.Issues), func(is *bd.Issue) bool { return !a.machineMatch(is) })
 	v.health = a.snap.Measure(mine, time.Now())
 	var rows []row
-	for _, r := range append(a.snap.Aging(a.machineFilter(), a.state.AgingDays, time.Now()), a.snap.Triage()...) {
+	for _, r := range append(append(a.snap.Aging(a.machineFilter(), a.state.AgingDays, time.Now()), a.snap.Triage()...), a.branchMerged()) {
 		r.Issues = slices.DeleteFunc(r.Issues, func(is *bd.Issue) bool { return !a.machineMatch(is) })
 		if len(r.Issues) == 0 {
 			continue
@@ -386,6 +386,46 @@ func (v *triageView) Rebuild(a *App) {
 		}
 	}
 	v.SetRows(rows)
+}
+
+// branchMerged lists the open or in-progress claimed beads whose branch the last merge scan found on
+// its repo's target with a tip committed after the claim: work of the bead's own landed, not a branch
+// cut from merged history or a name reused from a closed bead. A bead whose branch, worktree or code
+// ref repo changed since the scan waits for the next one. It needs git and but, so it lives here and
+// not in bd.Triage, which bt triage --json shares.
+func (a *App) branchMerged() bd.TriageResult {
+	var hits []*bd.Issue
+	for id, k := range a.merge.of {
+		is := a.snap.Find(id)
+		if is == nil || is.Status != "open" && is.Status != "in_progress" || is.StartedAt == nil {
+			continue
+		}
+		at, ok := a.merge.merged[k]
+		if !ok || !at.After(*is.StartedAt) {
+			continue
+		}
+		m, _ := branchMetaOf(is)
+		var refRepo string
+		if len(m.Refs) > 0 {
+			refRepo = m.Refs[0].Repo
+		}
+		if a.merge.where[id] != [3]string{m.Branch, m.Worktree, refRepo} {
+			continue
+		}
+		hits = append(hits, is)
+	}
+	sort.Slice(hits, func(i, j int) bool {
+		if hits[i].Priority != hits[j].Priority {
+			return hits[i].Priority < hits[j].Priority
+		}
+		return bd.IDLess(hits[i].ID, hits[j].ID)
+	})
+	return bd.TriageResult{TriageRule: bd.TriageRule{
+		ID:   "branch-merged",
+		Name: "open or in progress, branch already merged",
+		Fix:  "bd close {id}, or bd update {id} --unset-metadata branch if the bead's work is not on that branch",
+		Key:  "s",
+	}, Issues: hits}
 }
 
 func (v *triageView) Update(a *App, k tea.KeyPressMsg) (bool, tea.Cmd) {
