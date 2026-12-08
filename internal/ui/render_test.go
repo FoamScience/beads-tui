@@ -188,26 +188,51 @@ func TestDetailLinksOpenChildrenAndGoBack(t *testing.T) {
 	}
 }
 
-func TestBoardMovesCardsBetweenColumns(t *testing.T) {
+func TestMilestonesGroupMembersByEpic(t *testing.T) {
 	a := New(bd.Client{Dir: t.TempDir()})
 	a.state, a.host = defaultState(), "u-host"
 	a.state.Machine = allMachines
 	a.Update(tea.WindowSizeMsg{Width: 140, Height: 30})
-	a.Update(snapshotMsg{Load: bd.Load{Issues: fixture(), Full: true}, gen: a.gen})
-	a.active = a.viewIndex("Board")
-	b := a.views[a.active].(*kanbanView)
-	if is := b.Selected(); is == nil || is.ID != "t-a.1" {
-		t.Fatalf("board should open on the in-progress card, got %+v", is)
+	due := time.Now().Add(30*time.Hour + 30*time.Minute)
+	issues := append(fixture(),
+		bd.Issue{ID: "t-c", Title: "Epic C", IssueType: "epic", Status: "open", UpdatedAt: time.Now()},
+		bd.Issue{ID: "t-c.1", Parent: "t-c", Title: "Other epic child", IssueType: "task", Status: "closed", UpdatedAt: time.Now()},
+		bd.Issue{ID: "t-m", Title: "Next optimization run", IssueType: "milestone", Status: "open", DueAt: &due, UpdatedAt: time.Now(),
+			Dependencies: []bd.Dependency{
+				{IssueID: "t-m", DependsOnID: "t-a.1", Type: "blocks"},
+				{IssueID: "t-m", DependsOnID: "t-a.2", Type: "tracks"},
+				{IssueID: "t-m", DependsOnID: "t-c.1", Type: "blocks"},
+				{IssueID: "t-m", DependsOnID: "t-b", Type: "related"},
+			}},
+		bd.Issue{ID: "t-m2", Title: "Shipped", IssueType: "milestone", Status: "closed", UpdatedAt: time.Now()},
+	)
+	a.Update(snapshotMsg{Load: bd.Load{Issues: issues, Full: true}, gen: a.gen})
+	a.switchTo(a.viewIndex("Milestones"))
+	v := a.views[a.active].(*milestonesView)
+	var ids []string
+	for _, r := range v.rows {
+		if r.issue != nil {
+			ids = append(ids, r.issue.ID)
+		}
+	}
+	if got, want := strings.Join(ids, " "), "t-m t-a t-a.1 t-a t-a.2"; got != want {
+		t.Fatalf("rows = %q, want %q", got, want)
+	}
+	out := ansi.Strip(a.render())
+	for _, want := range []string{"must close", "tracking", "gate ▰▰▱▱▱ 1/2", "all ▰▱▱▱▱ 1/3", "1 active", "due 30h"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("Milestones lacks %q:\n%s", want, out)
+		}
 	}
 	a.Update(tea.KeyPressMsg{Code: 'H', Text: "H"})
-	if got := a.snap.ByID["t-a.1"].Status; got != "blocked" {
-		t.Fatalf("H moved the card to %q, want blocked", got)
+	ids = ids[:0]
+	for _, r := range v.rows {
+		if r.issue != nil {
+			ids = append(ids, r.issue.ID)
+		}
 	}
-	if b.col != 1 {
-		t.Fatalf("selection should follow the card to Blocked, col=%d", b.col)
-	}
-	if out := ansi.Strip(a.render()); !strings.Contains(out, "Blocked 2") {
-		t.Fatalf("board header counts wrong:\n%s", out)
+	if got, want := strings.Join(ids, " "), "t-m t-a t-a.1 t-c t-c.1 t-a t-a.2 t-m2"; got != want {
+		t.Fatalf("with closed, rows = %q, want %q", got, want)
 	}
 }
 
@@ -315,20 +340,12 @@ func TestEveryTabFollowsMachineFilter(t *testing.T) {
 		bd.Issue{ID: "t-o.1", Parent: "t-o", Title: "Other machine task", IssueType: "task", Status: "in_progress", Labels: []string{"machine:other"}, UpdatedAt: time.Now().Add(-100 * time.Hour)},
 	)
 	a.Update(snapshotMsg{Load: bd.Load{Issues: issues, Full: true}, gen: a.gen})
-	for _, name := range []string{"Now", "Backlog", "Triage", "Activity", "Inbox", "Board"} {
+	for _, name := range []string{"Now", "Backlog", "Triage", "Activity", "Inbox", "Milestones"} {
 		v := a.views[a.viewIndex(name)]
 		var ids []string
-		if k, ok := v.(*kanbanView); ok {
-			for _, col := range k.cards {
-				for _, is := range col {
-					ids = append(ids, is.ID)
-				}
-			}
-		} else {
-			for _, r := range rowsOf(v) {
-				if r.issue != nil {
-					ids = append(ids, r.issue.ID)
-				}
+		for _, r := range rowsOf(v) {
+			if r.issue != nil {
+				ids = append(ids, r.issue.ID)
 			}
 		}
 		for _, id := range ids {
@@ -468,6 +485,8 @@ func rowsOf(v View) []row {
 	case *activityView:
 		return x.rows
 	case *inboxView:
+		return x.rows
+	case *milestonesView:
 		return x.rows
 	}
 	return nil
@@ -902,20 +921,12 @@ func TestWispsStayOutOfOtherViews(t *testing.T) {
 	if !a.snap.Ephemeral.Ready(a.snap.Ephemeral.ByID["t-wisp-2"]) {
 		t.Fatal("the wisp step is ready on its own, so the views below only miss it through the split")
 	}
-	for _, name := range []string{"Now", "Backlog", "Triage", "Activity", "Board"} {
+	for _, name := range []string{"Now", "Backlog", "Triage", "Activity", "Milestones"} {
 		v := a.views[a.viewIndex(name)]
 		var ids []string
-		if k, ok := v.(*kanbanView); ok {
-			for _, col := range k.cards {
-				for _, is := range col {
-					ids = append(ids, is.ID)
-				}
-			}
-		} else {
-			for _, r := range rowsOf(v) {
-				if r.issue != nil {
-					ids = append(ids, r.issue.ID)
-				}
+		for _, r := range rowsOf(v) {
+			if r.issue != nil {
+				ids = append(ids, r.issue.ID)
 			}
 		}
 		for _, id := range ids {
