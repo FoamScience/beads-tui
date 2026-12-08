@@ -98,12 +98,10 @@ func TestGateListing(t *testing.T) {
 		}
 	}
 	a.state.Machine = allMachines
-	a.switchTo(a.viewIndex("Board"))
-	for _, col := range a.views[a.active].(*kanbanView).cards {
-		for _, is := range col {
-			if is.IssueType == "gate" {
-				t.Errorf("Board shows gate %s", is.ID)
-			}
+	a.switchTo(a.viewIndex("Milestones"))
+	for _, r := range rowsOf(a.views[a.active]) {
+		if r.issue != nil && r.issue.IssueType == "gate" {
+			t.Errorf("Milestones lists gate %s", r.issue.ID)
 		}
 	}
 	a.state.Machine = ""

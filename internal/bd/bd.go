@@ -56,6 +56,7 @@ type Issue struct {
 	StartedAt          *time.Time      `json:"started_at"`
 	ClosedAt           *time.Time      `json:"closed_at"`
 	DeferUntil         *time.Time      `json:"defer_until"`
+	DueAt              *time.Time      `json:"due_at"`
 	Dependencies       []Dependency    `json:"dependencies"`
 	DependencyCount    int             `json:"dependency_count"`
 	DependentCount     int             `json:"dependent_count"`

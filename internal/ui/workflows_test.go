@@ -190,14 +190,6 @@ func TestBeadBlockedByWispStaysOutOfReadyViews(t *testing.T) {
 	}
 	ids := func(name string) []string {
 		var out []string
-		if k, ok := a.views[a.viewIndex(name)].(*kanbanView); ok {
-			for _, col := range k.cards {
-				for _, is := range col {
-					out = append(out, is.ID)
-				}
-			}
-			return out
-		}
 		for _, r := range rowsOf(a.views[a.viewIndex(name)]) {
 			if r.issue != nil {
 				out = append(out, r.issue.ID)
@@ -209,7 +201,7 @@ func TestBeadBlockedByWispStaysOutOfReadyViews(t *testing.T) {
 	if slices.Contains(backlog, "t-q") || !slices.Contains(backlog, "t-a.3") {
 		t.Errorf("Backlog = %v: want the ready fixture child, not the bead waiting on a wisp", backlog)
 	}
-	for _, name := range []string{"Backlog", "Board", "Triage"} {
+	for _, name := range []string{"Backlog", "Milestones", "Triage"} {
 		for _, id := range ids(name) {
 			if strings.HasPrefix(id, "t-wisp") {
 				t.Errorf("%s shows wisp %s", name, id)

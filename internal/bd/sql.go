@@ -311,7 +311,7 @@ func listSQL(t tables, wispDeps bool, ids []string) (string, []any) {
 	q := fmt.Sprintf(`SELECT i.id, i.title, i.description, i.design, i.acceptance_criteria, i.notes, i.status, i.priority,
 	i.issue_type, i.owner, i.assignee, i.created_by, i.external_ref, i.estimated_minutes, i.close_reason, i.ephemeral,
 	i.await_type, i.await_id, i.timeout_ns, i.waiters, i.created_at, i.updated_at, i.started_at, i.closed_at,
-	i.defer_until, CAST(i.metadata AS CHAR),
+	i.defer_until, i.due_at, CAST(i.metadata AS CHAR),
 	l.labels_json, COALESCE(dc.cnt, 0), COALESCE(rc.cnt, 0), COALESCE(cc.cnt, 0), pc.parent_id, d.deps_json
 FROM (SELECT i.* FROM %[1]s i WHERE issue_type NOT IN ('agent','role','message') AND (is_template = 0 OR is_template IS NULL)%[3]s) i
 LEFT JOIN (SELECT issue_id, JSON_ARRAYAGG(label) AS labels_json FROM %[2]s%[4]s GROUP BY issue_id) l ON l.issue_id = i.id
@@ -360,10 +360,10 @@ func scanIssues(ctx context.Context, tx *sql.Tx, q string, args []any) ([]Issue,
 		var is Issue
 		var owner, assignee, createdBy, extRef, closeReason, awaitType, awaitID, waiters, metadata, labels, parent, deps sql.NullString
 		var est, timeout, ephemeral sql.NullInt64
-		var started, closed, deferUntil sql.NullTime
+		var started, closed, deferUntil, due sql.NullTime
 		if err := rows.Scan(&is.ID, &is.Title, &is.Description, &is.Design, &is.AcceptanceCriteria, &is.Notes, &is.Status,
 			&is.Priority, &is.IssueType, &owner, &assignee, &createdBy, &extRef, &est, &closeReason, &ephemeral,
-			&awaitType, &awaitID, &timeout, &waiters, &is.CreatedAt, &is.UpdatedAt, &started, &closed, &deferUntil, &metadata,
+			&awaitType, &awaitID, &timeout, &waiters, &is.CreatedAt, &is.UpdatedAt, &started, &closed, &deferUntil, &due, &metadata,
 			&labels, &is.DependencyCount, &is.DependentCount, &is.CommentCount, &parent, &deps); err != nil {
 			return nil, err
 		}
@@ -371,7 +371,7 @@ func scanIssues(ctx context.Context, tx *sql.Tx, q string, args []any) ([]Issue,
 		is.AwaitType, is.AwaitID, is.Parent, is.CreatedBy = awaitType.String, awaitID.String, parent.String, createdBy.String
 		is.Ephemeral = ephemeral.Int64 != 0
 		is.EstimatedMinutes, is.Timeout = int(est.Int64), Timeout(timeout.Int64)
-		is.StartedAt, is.ClosedAt, is.DeferUntil = timePtr(started), timePtr(closed), timePtr(deferUntil)
+		is.StartedAt, is.ClosedAt, is.DeferUntil, is.DueAt = timePtr(started), timePtr(closed), timePtr(deferUntil), timePtr(due)
 		if m := metadata.String; m != "" && m != "{}" {
 			is.Metadata = json.RawMessage(m)
 		}
