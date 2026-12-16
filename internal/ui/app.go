@@ -114,6 +114,7 @@ type App struct {
 	flash    string
 	flashErr bool
 	flashAt  time.Time
+	notice   string // stays in the footer until a key is pressed
 	lastSync time.Time
 	cached   bool // showing the on-disk snapshot until the first bd load lands
 	merge    mergeState
@@ -335,6 +336,10 @@ func (a *App) handle(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return a, nil
 	case jobsMsg:
 		return a, a.jobsRead(msg)
+	case jobCancelMsg:
+		return a, a.jobCancelled(msg)
+	case jobAgentMsg:
+		return a, a.jobAgent(msg)
 	case lanesMsg:
 		a.lanes, a.allow, a.orch = msg.cfg, msg.allow, msg.orch
 		a.views[a.viewIndex("Activity")].Rebuild(a)
@@ -468,6 +473,7 @@ func (a *App) split() bool {
 }
 
 func (a *App) key(msg tea.KeyPressMsg) tea.Cmd {
+	a.notice = ""
 	k := msg.String()
 	if k == "ctrl+c" {
 		return a.quit()
@@ -828,6 +834,9 @@ func (a *App) tabs(sep string) string {
 }
 
 func (a *App) footer() string {
+	if a.notice != "" {
+		return " " + ansi.Truncate(a.notice, a.w-2, "…")
+	}
 	if a.flash != "" && time.Since(a.flashAt) < 6*time.Second {
 		if a.flashErr {
 			return " " + sErr.Render(ansi.Truncate(a.flash, a.w-2, "…"))

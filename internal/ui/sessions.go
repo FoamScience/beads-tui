@@ -320,11 +320,16 @@ func (a *App) resumeSession(s session) tea.Cmd {
 	if !ok {
 		return resumeClaude(s)
 	}
+	return focusPane(p)
+}
+
+func focusPane(p agentPane) tea.Cmd {
 	return func() tea.Msg {
-		if err := exec.Command("herdr", "workspace", "focus", p.Workspace).Run(); err != nil {
-			return flashMsg{text: "herdr: " + err.Error(), err: true}
+		for _, f := range [][2]string{{"workspace", p.Workspace}, {"tab", p.Tab}, {"agent", p.Pane}} {
+			if err := exec.Command("herdr", f[0], "focus", f[1]).Run(); err != nil {
+				return flashMsg{text: "not focused, herdr " + f[0] + " focus " + f[1] + ": " + err.Error(), err: true}
+			}
 		}
-		_ = exec.Command("herdr", "tab", "focus", p.Tab).Run()
 		return flashMsg{text: "focused " + p.WSLabel + " / " + p.Title}
 	}
 }
