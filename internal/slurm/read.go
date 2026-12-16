@@ -195,12 +195,15 @@ func parseHistory(s string) []Job {
 type Card struct{ Use, Used, Total int }
 
 // Cards reads every GPU of the machine with one nvidia-smi call; none without nvidia-smi.
-func Cards() []Card {
+func Cards() ([]Card, error) {
 	out, err := output(gpuTimeout, nil, "nvidia-smi", "--query-gpu=utilization.gpu,memory.used,memory.total", "--format=csv,noheader,nounits")
-	if err != nil {
-		return nil
+	if errors.Is(err, exec.ErrNotFound) {
+		return nil, nil
 	}
-	return parseCards(string(out))
+	if err != nil {
+		return nil, err
+	}
+	return parseCards(string(out)), nil
 }
 
 func parseCards(s string) []Card {

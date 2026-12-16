@@ -392,16 +392,17 @@ const (
 	dropBlank
 	dropWrapped // the second and later lines of a fact
 	dropGraph
+	dropCommand // what a recorded command takes beyond the lines every command gets
 )
 
 // fitPane drops lines, the most dispensable first and from the bottom up, until h are left.
 func fitPane(lines []paneLine, w, h int) []string {
-	for drop := dropGraph; drop > dropNever; drop-- {
+	for drop := dropCommand; drop > dropNever; drop-- {
 		for i := len(lines) - 1; i >= 0 && len(lines) > h; i-- {
 			if lines[i].drop != drop {
 				continue
 			}
-			if drop == dropWrapped {
+			if drop == dropWrapped || drop == dropCommand {
 				lines[i-1].text = ansi.Truncate(lines[i-1].text+" …", w, "…")
 			}
 			lines = slices.Delete(lines, i, i+1)
@@ -420,7 +421,7 @@ func (v *jobsView) pane(a *App, w, h int, now time.Time) []string {
 	if j == nil {
 		return nil
 	}
-	const nameW, commandLines = 9, 3
+	const nameW, commandLines, recordedLines = 9, 3, 10
 	lines := []paneLine{{sSection.Render("Job "+j.ID) + " " + jobStyle(j.State).Render(j.Word), dropNever}}
 	add := func(name, val string, drop int) {
 		if val == "" {
@@ -454,7 +455,21 @@ func (v *jobsView) pane(a *App, w, h int, now time.Time) []string {
 		_, label, _ := a.sessionBadge(j.Link.Session)
 		fact("session", label)
 	}
-	fact("command", ansi.Truncate(jobName(j), commandLines*max(w-nameW, 10)-commandLines, "…"))
+	if j.Command == "" {
+		fact("command", ansi.Truncate(jobName(j), commandLines*max(w-nameW, 10)-commandLines, "…"))
+	} else {
+		fact("name", jobName(j))
+		from := len(lines)
+		fact("command", ansi.Truncate(shortHomes(j.Command), recordedLines*max(w-nameW, 10), "…"))
+		if len(lines) > from+recordedLines {
+			lines = lines[:from+recordedLines]
+			last := &lines[len(lines)-1]
+			last.text = ansi.Truncate(last.text+" …", w, "…")
+		}
+		for i := from + commandLines; i < len(lines); i++ {
+			lines[i].drop = dropCommand
+		}
+	}
 	minor("dir", j.WorkDir)
 	if j.Start.IsZero() {
 		fact("cores", fmt.Sprint(j.Cores))

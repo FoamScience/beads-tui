@@ -370,7 +370,11 @@ var jobGlyph = map[slurm.State]string{
 
 // jobName is the job's name on one line, with the home directory shortened.
 func jobName(j *slurm.Job) string {
-	s := strings.Join(strings.Fields(ansi.Strip(j.Name)), " ")
+	return shortHomes(strings.Join(strings.Fields(ansi.Strip(j.Name)), " "))
+}
+
+// shortHomes shortens the home directory everywhere in a command.
+func shortHomes(s string) string {
 	if home, err := os.UserHomeDir(); err == nil {
 		s = strings.ReplaceAll(s, home+"/", "~/")
 	}
@@ -491,6 +495,9 @@ func (v *jobsView) chips(a *App) []string {
 	}
 	if s.historyErr != nil {
 		out = append(out, readError("finished jobs", s.historyAt, s.historyErr))
+	}
+	if s.cardsErr != nil {
+		out = append(out, readError("GPU", s.cardsAt, s.cardsErr))
 	}
 	for _, c := range s.cards {
 		out = append(out, fmt.Sprintf("%s %s %d%%", sDim.Render("GPU"), progressBar(c.Use, 100, 5), c.Use),

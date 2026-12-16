@@ -22,9 +22,10 @@ type jobStore struct {
 	cards    []slurm.Card
 
 	queueErr, historyErr     error
+	cardsErr                 error
 	queueAsked, historyAsked time.Time
 	historyAt                time.Time // when accounting last answered; zero before the first
-	cardsAsked               time.Time
+	cardsAsked, cardsAt      time.Time // cardsAt is when nvidia-smi last answered
 
 	queueBusy, historyBusy, cardsBusy bool // a read is running
 
@@ -43,6 +44,7 @@ type jobsMsg struct {
 	queueErr, histErr error
 	cards             []slurm.Card
 	withCards         bool
+	cardsErr          error
 }
 
 // jobsPoll reads the parts of the Slurm state that are due, each in a command of its own so that a
@@ -67,7 +69,7 @@ func (a *App) jobsPoll() tea.Cmd {
 		cmds = append(cmds, func() tea.Msg {
 			m := jobsMsg{recorded: true}
 			m.history, m.histErr = slurm.History()
-			slurm.ReadLinks(dir, m.history)
+			slurm.ReadRecords(dir, m.history)
 			slurm.ReadUsage(dir, m.history, nil)
 			return m
 		})
@@ -77,7 +79,7 @@ func (a *App) jobsPoll() tea.Cmd {
 		cmds = append(cmds, func() tea.Msg {
 			m := jobsMsg{queued: true, at: time.Now()}
 			m.queue, m.queueErr = slurm.Queue()
-			slurm.ReadLinks(dir, m.queue)
+			slurm.ReadRecords(dir, m.queue)
 			if open {
 				slurm.ReadUsage(dir, m.queue, before)
 			}
@@ -86,7 +88,11 @@ func (a *App) jobsPoll() tea.Cmd {
 	}
 	if open && !s.cardsBusy && now.Sub(s.cardsAsked) >= queueEvery {
 		s.cardsBusy, s.cardsAsked = true, now
-		cmds = append(cmds, func() tea.Msg { return jobsMsg{withCards: true, cards: slurm.Cards()} })
+		cmds = append(cmds, func() tea.Msg {
+			m := jobsMsg{withCards: true}
+			m.cards, m.cardsErr = slurm.Cards()
+			return m
+		})
 	}
 	if len(cmds) > 0 {
 		cmds = append(cmds, a.jobFiles())
@@ -124,7 +130,10 @@ func (a *App) jobsRead(m jobsMsg) tea.Cmd {
 		}
 	}
 	if m.withCards {
-		s.cardsBusy, s.cards = false, m.cards
+		s.cardsBusy = false
+		if s.cardsErr = m.cardsErr; m.cardsErr == nil {
+			s.cards, s.cardsAt = m.cards, time.Now()
+		}
 		return nil
 	}
 	a.views[a.viewIndex("Jobs")].Rebuild(a)
@@ -144,18 +153,4 @@ func (s *jobStore) link(a *App) {
 		s.all = append(s.all, p)
 		s.byID[p.ID] = p
 	}
-}
-
-// newFailure tells whether a job failed since the Jobs tab last showed its failures.
-func (a *App) newFailure() bool {
-	fs := a.jobs.failures
-	return len(fs) > 0 && fs[0].Job.End.After(a.state.JobsSeen)
-}
-
-func (a *App) seeFailures() tea.Cmd {
-	if !a.newFailure() {
-		return nil
-	}
-	a.state.JobsSeen = a.jobs.failures[0].Job.End
-	return saveState(a)
 }

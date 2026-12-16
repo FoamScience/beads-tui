@@ -144,6 +144,11 @@ func TestGuess(t *testing.T) {
 			t.Errorf("%s %q: %+v, want %q", c.dir, c.name, j.Link, c.want)
 		}
 	}
+	// the recorded command counts, not the name
+	named := &Job{WorkDir: "/repo", Name: "like tasks-abc.7", Command: "run --bead tasks-e4u.508"}
+	if Guess([]*Job{named}, "tasks-", known); named.Link.Bead != "tasks-e4u.508" {
+		t.Errorf("recorded command: %+v, want tasks-e4u.508", named.Link)
+	}
 	// a recorded link stands, even one that names only the session
 	j := &Job{WorkDir: "/c/tasks-abc.7", Link: Link{Session: "s"}}
 	Guess([]*Job{j}, "tasks-", known)
@@ -152,10 +157,10 @@ func TestGuess(t *testing.T) {
 	}
 }
 
-func TestReadLinks(t *testing.T) {
+func TestReadRecords(t *testing.T) {
 	dir := t.TempDir()
-	write := func(id, text string, at time.Time) {
-		p := filepath.Join(dir, id+".bead")
+	write := func(name, text string, at time.Time) {
+		p := filepath.Join(dir, name)
 		if err := os.WriteFile(p, []byte(text), 0o644); err != nil {
 			t.Fatal(err)
 		}
@@ -163,20 +168,30 @@ func TestReadLinks(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	write("1", "session=s1\nbead=x.1\nsource=explicit\n", t0)
-	write("2", "session=s1\n", t0.Add(time.Second))
-	write("3", "", t0)
-	write("4", "bead=x.4\nsource=workdir\n", t0.Add(-time.Hour)) // an earlier job 4
-	write("5", "bead=x.5\nsource=workdir\n", t0.Add(-time.Hour)) // requeued, so submitted anew
+	write("1.bead", "program=make a=b\nsession=s1\nbead=x.1\nsource=explicit\n", t0)
+	write("1.cmd", "bash -c 'make\n\t\x1b[1ma=b\a'", t0)
+	write("2.bead", "session=s1\n", t0.Add(time.Second))
+	write("3.bead", "", t0)
+	write("3.cmd", "", t0)
+	write("4.bead", "program=old\nbead=x.4\nsource=workdir\n", t0.Add(-time.Hour)) // an earlier job 4
+	write("4.cmd", "old", t0.Add(-time.Hour))
+	write("5.bead", "bead=x.5\nsource=workdir\n", t0.Add(-time.Hour)) // requeued, so submitted anew
 	jobs := []Job{{ID: "1"}, {ID: "2"}, {ID: "3"}, {ID: "4"}, {ID: "5", Restarts: 1}, {ID: "6"}}
 	for i := range jobs {
 		jobs[i].Submit = t0
 	}
-	ReadLinks(dir, jobs)
+	ReadRecords(dir, jobs)
 	want := []Link{{"s1", "x.1", "explicit"}, {Session: "s1"}, {}, {}, {"", "x.5", "workdir"}, {}}
 	for i, j := range jobs {
 		if j.Link != want[i] {
 			t.Errorf("job %s: link %+v, want %+v", j.ID, j.Link, want[i])
+		}
+		program, command := "", ""
+		if j.ID == "1" {
+			program, command = "make a=b", "bash -c 'make a=b'"
+		}
+		if j.Program != program || j.Command != command {
+			t.Errorf("job %s: program %q of %q, want %q of %q", j.ID, j.Program, j.Command, program, command)
 		}
 	}
 }
@@ -247,6 +262,7 @@ func TestParseHistory(t *testing.T) {
 
 func TestFailures(t *testing.T) {
 	bead := func(id string, j *Job) *Job { j.Link.Bead = id; return j }
+	recorded := func(program, cmd string, j *Job) *Job { j.Program, j.Command = program, cmd; return j }
 	const trec = "trec run --repo r --tier branch --bead x.1 "
 	for _, c := range []struct {
 		name string
@@ -272,7 +288,17 @@ func TestFailures(t *testing.T) {
 		{"checks meant to fail are left out", []*Job{
 			done("1", "a", trec+"--label fail-first -- make test", Failed, time.Minute),
 			done("2", "a", "/s/check.sh --label fail-first", Failed, time.Minute),
-			done("3", "a", trec+"--label fail-first-review -- make lint", Failed, time.Minute)}, "3×1"},
+			done("3", "a", trec+"--label fail-first-review -- make lint", Failed, time.Minute),
+			done("4", "a", "spray-fail-first", Failed, time.Minute),
+			done("5", "a", "failfirst of the pane", Failed, time.Minute),
+			recorded("make x", trec+"--label=fail-first -- make x", done("6", "a", "pane facts", Failed, time.Minute)),
+			done("7", "a", "shot.sh /c/failfirst/out", Failed, time.Minute)}, "7×1"},
+		{"the recorded program counts, not the name", []*Job{
+			recorded("make a", "timeout 9 make a", done("1", "a", "gate", Failed, time.Minute)),
+			recorded("make a", "make a X=1", done("2", "a", "gate again", Completed, 2*time.Minute)),
+			recorded("make b", "make b", done("3", "a", "gate", Failed, time.Minute)),
+			recorded("", "make c", done("4", "a", "c one", Failed, time.Minute)),
+			done("5", "a", "make c", Completed, 2*time.Minute)}, "3×1"},
 	} {
 		var s []string
 		for _, f := range Failures(c.jobs) {
