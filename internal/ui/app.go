@@ -13,6 +13,7 @@ import (
 	"github.com/FoamScience/beads-tui/internal/bd"
 	"github.com/FoamScience/beads-tui/internal/dispatch"
 	"github.com/FoamScience/beads-tui/internal/goals"
+	"github.com/FoamScience/beads-tui/internal/slurm"
 	"github.com/charmbracelet/x/ansi"
 )
 
@@ -89,6 +90,7 @@ type App struct {
 	sessionNames map[string]sessionInfo // titles of ended sessions, read from their transcripts
 	pulses       map[string]pulse       // what live sessions' transcripts say they are doing
 	scanning     bool                   // a pulse scan is running
+	jobs         *jobStore              // Slurm jobs; nil on machines without a queue
 	lanes        *dispatch.Config       // lanes.toml, for lane gaps; nil without one
 	allow        dispatch.Allow
 	orch         map[string]orchLane // orchestrate lanes by name, for the beads their watchers would miss; nil without any
@@ -135,6 +137,10 @@ func New(client bd.Client) *App {
 		loading:      true,
 	}
 	a.views = []View{newNow(), newActivity(), newInbox(), newReady(), newMemories(), newMilestones(), newWorkflows(), newGraph(), newTriage(), newLive(), newGoals()}
+	if slurm.Available() {
+		a.jobs = &jobStore{}
+		a.views = append(a.views, newJobs())
+	}
 	a.loadGoals()
 	if cached := loadCache(client.Dir); len(cached) > 0 {
 		a.issues = cached
@@ -268,7 +274,7 @@ func (a *App) handle(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if time.Time(msg).Second()%herdrEvery == 0 {
 			cmds = append(cmds, a.herdrPoll())
 		}
-		cmds = append(cmds, a.mergeScan())
+		cmds = append(cmds, a.mergeScan(), a.jobsPoll())
 		if !a.loading && a.pending == 0 {
 			switch {
 			case a.loadErr != nil && time.Now().After(a.retryAt):
@@ -327,6 +333,8 @@ func (a *App) handle(msg tea.Msg) (tea.Model, tea.Cmd) {
 		a.pulses, a.scanning = msg, false
 		a.views[a.viewIndex("Activity")].Rebuild(a)
 		return a, nil
+	case jobsMsg:
+		return a, a.jobsRead(msg)
 	case lanesMsg:
 		a.lanes, a.allow, a.orch = msg.cfg, msg.allow, msg.orch
 		a.views[a.viewIndex("Activity")].Rebuild(a)
@@ -450,7 +458,7 @@ func (a *App) selected() *bd.Issue {
 // split shows the detail pane beside list views; Graph and Workflows use the full width themselves.
 func (a *App) split() bool {
 	switch a.views[a.active].(type) {
-	case *graphView, *workflowsView, *liveView, *memoriesView, *goalsView:
+	case *graphView, *workflowsView, *liveView, *memoriesView, *goalsView, *jobsView:
 		return false
 	}
 	return a.w >= splitMinWidth
@@ -559,6 +567,11 @@ func (a *App) key(msg tea.KeyPressMsg) tea.Cmd {
 		return a.switchTo(a.viewIndex("Live"))
 	case "@":
 		return a.switchTo(a.viewIndex("Goals"))
+	case "!":
+		if a.jobs == nil {
+			return flash("no Slurm queue on this machine")
+		}
+		return a.switchTo(a.viewIndex("Jobs"))
 	case "space":
 		if is := a.selected(); is != nil {
 			if a.marks[is.ID] {
@@ -604,6 +617,9 @@ func (a *App) key(msg tea.KeyPressMsg) tea.Cmd {
 		}
 		return nil
 	case "r":
+		if a.jobs != nil {
+			a.jobs.queueAsked, a.jobs.historyAsked = time.Time{}, time.Time{}
+		}
 		return tea.Batch(a.load(), a.rescanMerges())
 	case "/":
 		a.modal = a.searchModal()
@@ -770,15 +786,19 @@ func (a *App) header() string {
 var tabIcons = map[string]string{
 	"Now": "\uf0e7", "Activity": "\uf1da", "Inbox": "\uf01c", "Backlog": "\uf0ae", "Memories": "\uf0eb",
 	"Milestones": "\uf024", "Workflows": "\uf0c3", "Graph": "\uf126", "Triage": "\uf0b0", "Live": "\uf02d", "Goals": "\uf140",
+	"Jobs": "\uf085",
 }
 
 var superscript = strings.NewReplacer("0", "⁰", "1", "¹", "2", "²", "3", "³", "4", "⁴", "5", "⁵", "6", "⁶", "7", "⁷", "8", "⁸", "9", "⁹")
 
-// tabLabel is the view's icon with its key as a superscript; the tenth tab answers to 0, Goals to @.
+// tabLabel is the view's icon with its key as a superscript; the tenth tab answers to 0, Goals to @, Jobs to !.
 func tabLabel(i int, v View) string {
 	key := superscript.Replace(fmt.Sprint((i + 1) % 10))
-	if _, ok := v.(*goalsView); ok {
+	switch v.(type) {
+	case *goalsView:
 		key = "@"
+	case *jobsView:
+		key = "!"
 	}
 	return tabIcons[v.Name()] + key
 }
@@ -789,12 +809,11 @@ func (a *App) tabs(sep string) string {
 	a.tabEnds = make([]int, len(a.views))
 	x := 1 // the header's leading space
 	for i, v := range a.views {
-		label := tabLabel(i, v)
+		label, st := tabLabel(i, v), sTabOff
 		if i == a.active {
-			out[i] = sTabOn.Render(label)
-		} else {
-			out[i] = sTabOff.Render(label)
+			st = sTabOn
 		}
+		out[i] = st.Render(label)
 		x += lipgloss.Width(out[i])
 		a.tabEnds[i] = x
 		x += lipgloss.Width(sep)
@@ -822,13 +841,14 @@ func (a *App) footer() string {
 	if a.focusDetail || a.detailOpen || a.override != nil {
 		hints = append(hints, "hjkl wbe {} gg G move", "/ n N search", "tab links", "enter open", "i note", "t label", "= est", "s status", "c close", "esc back")
 	} else {
-		_, mems := a.views[a.active].(*memoriesView)
-		if !mems {
+		switch a.views[a.active].(type) {
+		case *memoriesView, *jobsView:
+		default:
 			hints = append(hints, "enter detail")
 		}
 		hints = append(hints, a.views[a.active].Hints()...)
 		switch a.views[a.active].(type) {
-		case *workflowsView, *memoriesView:
+		case *workflowsView, *memoriesView, *jobsView:
 		default:
 			hints = append(hints, "s status", "n note", "c close")
 		}

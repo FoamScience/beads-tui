@@ -4,13 +4,11 @@ import (
 	"bufio"
 	"bytes"
 	"cmp"
-	"context"
 	"encoding/json"
 	"fmt"
 	"io"
 	"maps"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -96,8 +94,9 @@ func latest(a, b time.Time) time.Time {
 
 type pulseMsg map[string]pulse
 
-// scanPulses tails the transcripts of the live sessions in ps and returns their updated pulses.
-func scanPulses(ps map[string]pulse) tea.Cmd {
+// scanPulses tails the transcripts of the live sessions in ps and returns their updated pulses; listed
+// is what squeue named at the given time, zero when it never answered.
+func scanPulses(ps map[string]pulse, listed map[string]bool, at time.Time) tea.Cmd {
 	return func() tea.Msg {
 		dir, stale := orchSessionsDir(), staleAfter()
 		for id, p := range ps {
@@ -110,7 +109,7 @@ func scanPulses(ps map[string]pulse) tea.Cmd {
 			}
 			ps[id] = p
 		}
-		settleJobs(ps)
+		settleJobs(ps, listed, at)
 		dropOrphans(ps)
 		return pulseMsg(ps)
 	}
@@ -311,7 +310,7 @@ func (p *pulse) notified(s string) {
 	if q, ok := p.enqueues[tu]; ok {
 		delete(p.enqueues, tu)
 		if out, err := os.ReadFile(p.pending[tu].out); err == nil {
-			p.queued(q, string(out), p.pending[tu].start)
+			p.queued(q, string(out), p.last) // it queued the job at some point since it started
 		}
 	}
 	delete(p.pending, tu)
@@ -325,42 +324,15 @@ func (p *pulse) queued(q, out string, at time.Time) {
 	}
 }
 
-// settleJobs drops the queued jobs squeue no longer lists; when squeue cannot be listed, every job stays.
-func settleJobs(ps map[string]pulse) {
-	var states map[string]string
+// settleJobs drops the jobs queued before the given squeue listing that it does not name.
+func settleJobs(ps map[string]pulse, listed map[string]bool, at time.Time) {
 	for _, p := range ps {
-		if len(p.jobs) > 0 {
-			states = squeueStates()
-			break
-		}
-	}
-	if states == nil {
-		return
-	}
-	for _, p := range ps {
-		for k := range p.jobs {
-			if _, id, _ := strings.Cut(k, ":"); states[id] == "" {
+		for k, queued := range p.jobs {
+			if _, id, _ := strings.Cut(k, ":"); !listed[id] && queued.Before(at) {
 				delete(p.jobs, k)
 			}
 		}
 	}
-}
-
-// squeueStates maps each job id Slurm still lists to its state; nil when squeue fails.
-func squeueStates() map[string]string {
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-	defer cancel()
-	out, err := exec.CommandContext(ctx, "squeue", "-h", "-o", "%i %T").Output()
-	if err != nil {
-		return nil
-	}
-	states := map[string]string{}
-	for _, l := range strings.Split(string(out), "\n") {
-		if f := strings.Fields(l); len(f) >= 2 {
-			states[f[0]] = f[1]
-		}
-	}
-	return states
 }
 
 func resultText(raw json.RawMessage) string {
@@ -407,7 +379,10 @@ func (a *App) pulseScan() tea.Cmd {
 		return nil
 	}
 	a.scanning = true
-	return scanPulses(ps)
+	if a.jobs == nil {
+		return scanPulses(ps, nil, time.Time{})
+	}
+	return scanPulses(ps, a.jobs.board.Queued(), a.jobs.board.QueueAt)
 }
 
 // liveState is where a live session stands, ranked from busiest to most forgotten.

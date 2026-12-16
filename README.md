@@ -13,6 +13,7 @@ A keyboard-first terminal UI for a [beads](https://github.com/gastownhall/beads)
 - `bd` on `PATH`, in server mode (see above). bt connects to the server bd is configured for: `metadata.json`, then `BEADS_DOLT_SERVER_PORT`, `dolt-server.port` or `config.yaml` `dolt.port`; the password from `BEADS_DOLT_PASSWORD`.
 - `BEADS_DIR` pointing at the beads directory. When it is unset, bt uses `~/tasks/.beads`.
 - Go, at the version `go.mod` declares. With the default `GOTOOLCHAIN=auto`, an older local Go downloads the right toolchain on first build.
+- Optional: Slurm (`squeue`, `sacct`) for the Jobs tab, and `nvidia-smi` for its GPU numbers.
 - Optional: `wl` on `PATH` for the external-ref picker, and `$EDITOR` for opening code refs and formulas.
 
 ## Install
@@ -49,7 +50,7 @@ bt triage --aging-days 7 # aging sections: open P1-P3 created 7+ days ago (defau
 bt goals [--json]   # the current goal cycle: goals, items, states and scores
 ```
 
-Inside the TUI, `?` lists every key. The tab row shows each view as a [Nerd Font](https://www.nerdfonts.com) icon with its key as a superscript, so the terminal needs a Nerd Font. Views: `1` Now, `2` Activity, `3` Inbox, `4` Backlog, `5` Memories, `6` Milestones, `7` Workflows, `8` Graph, `9` Triage, `0` Live, `@` Goals. `S` runs `bd sync`. Activity also lists collisions (in-progress beads whose branches, worktrees or code refs touch the same files) and branches of closed beads ready to merge; see DESIGN.md.
+Inside the TUI, `?` lists every key. The tab row shows each view as a [Nerd Font](https://www.nerdfonts.com) icon with its key as a superscript, so the terminal needs a Nerd Font. Views: `1` Now, `2` Activity, `3` Inbox, `4` Backlog, `5` Memories, `6` Milestones, `7` Workflows, `8` Graph, `9` Triage, `0` Live, `@` Goals, `!` Jobs. `S` runs `bd sync`. Activity also lists collisions (in-progress beads whose branches, worktrees or code refs touch the same files) and branches of closed beads ready to merge; see DESIGN.md.
 
 ## Develop
 

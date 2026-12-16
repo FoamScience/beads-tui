@@ -157,10 +157,6 @@ func TestPulseTracksQueuedJobs(t *testing.T) {
 	}
 
 	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "squeue"), []byte("#!/bin/sh\nprintf '7 RUNNING\\n'\n"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("PATH", dir)
 	out := filepath.Join(dir, "b9.output")
 	os.WriteFile(out, []byte("8\n"), 0o644)
 	running, gone := filepath.Join(dir, "b10.output"), filepath.Join(dir, "b11.output")
@@ -184,7 +180,7 @@ func TestPulseTracksQueuedJobs(t *testing.T) {
 	path := filepath.Join(dir, "s.jsonl")
 	os.WriteFile(path, []byte(strings.Join(lines, "\n")+"\n"), 0o644)
 	ps := map[string]pulse{"s": pulse{path: path}.clone()}
-	ps = scanPulses(ps)().(pulseMsg)
+	ps = scanPulses(ps, map[string]bool{"7": true}, time.Now())().(pulseMsg)
 	p := ps["s"]
 	if _, ok := p.jobs["cpu:7"]; !ok || len(p.jobs) != 1 {
 		t.Fatalf("jobs %v, want only cpu:7 (8 is finished)", p.jobs)

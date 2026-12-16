@@ -6,18 +6,20 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/FoamScience/beads-tui/internal/bd"
 )
 
 // state is the per-user UI state kept across runs.
 type state struct {
-	NowStatuses []string `json:"now_statuses"`
-	Machine     string   `json:"machine"` // Now/Backlog filter: "" this host, "all", or a machine label value
-	ReadyFilter string   `json:"ready_filter"`
-	MouseOff    bool     `json:"mouse_off"`          // leave the mouse to the terminal, so plain drags select text
-	Collapsed   []string `json:"dispatch_collapsed"` // bt dispatch lane groups folded shut
-	AgingDays   int      `json:"aging_days"`         // Triage lists open P1-P3 beads created this many days ago or more
+	NowStatuses []string  `json:"now_statuses"`
+	Machine     string    `json:"machine"` // Now/Backlog filter: "" this host, "all", or a machine label value
+	ReadyFilter string    `json:"ready_filter"`
+	MouseOff    bool      `json:"mouse_off"`          // leave the mouse to the terminal, so plain drags select text
+	Collapsed   []string  `json:"dispatch_collapsed"` // bt dispatch lane groups folded shut
+	AgingDays   int       `json:"aging_days"`         // Triage lists open P1-P3 beads created this many days ago or more
+	JobsSeen    time.Time `json:"jobs_seen"`          // end of the newest failed job the Jobs tab has shown
 }
 
 func statePath() string {
