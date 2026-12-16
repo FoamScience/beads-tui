@@ -43,13 +43,18 @@ type jobsView struct {
 	height   int
 	idW      int
 	expanded map[string]bool
+	files    jobFiles  // of the job in the pane or the pager
+	asked    jobFiles  // the read on its way, without its result
+	out      jobOutput // the pager over a job's output
 }
 
 func newJobs() *jobsView { return &jobsView{expanded: map[string]bool{}} }
 
 func (v *jobsView) Name() string { return "Jobs" }
 
-func (v *jobsView) Activate(a *App) tea.Cmd { return tea.Batch(a.jobsPoll(), a.seeFailures()) }
+func (v *jobsView) Activate(a *App) tea.Cmd {
+	return tea.Batch(a.jobsPoll(), v.loadFiles(a))
+}
 
 func (v *jobsView) Rebuild(a *App) {
 	a.jobs.link(a)
@@ -107,6 +112,9 @@ func (v *jobsView) addLane(a *App, l *slurm.Lane) {
 	}
 	if l.Waiting > 0 {
 		counts = append(counts, sRule.Render(fmt.Sprintf("%d waiting", l.Waiting)))
+	}
+	if cores := a.jobs.laneCores(l.Name); cores != "" {
+		counts = append(counts, cores)
 	}
 	if len(v.rows) > 0 {
 		v.rows = append(v.rows, jobRow{})
@@ -243,6 +251,9 @@ func (v *jobsView) jumpLane(d int) {
 }
 
 func (v *jobsView) Update(a *App, k tea.KeyPressMsg) (bool, tea.Cmd) {
+	if v.out.id != "" {
+		return v.outputKey(a, k.String())
+	}
 	page := max(v.height-2, 2)
 	r := v.current()
 	switch k.String() {
@@ -271,6 +282,8 @@ func (v *jobsView) Update(a *App, k tea.KeyPressMsg) (bool, tea.Cmd) {
 			v.Rebuild(a)
 		case r.strip > 0:
 			return true, v.reveal(a, r.job.ID)
+		case r.job != nil:
+			return true, v.openOutput(a, r.job)
 		default:
 			return false, nil
 		}
@@ -279,7 +292,7 @@ func (v *jobsView) Update(a *App, k tea.KeyPressMsg) (bool, tea.Cmd) {
 	default:
 		return false, nil
 	}
-	return true, nil
+	return true, v.loadFiles(a)
 }
 
 // jumpToWaited selects the job the selected one waits on, asking which when there are several.
@@ -304,6 +317,7 @@ func (v *jobsView) reveal(a *App, id string) tea.Cmd {
 	if j == nil {
 		return flash("job " + id + " is no longer listed")
 	}
+	v.out = jobOutput{}
 	find := func() bool {
 		i := slices.IndexFunc(v.rows, func(r jobRow) bool { return r.key == "job "+id })
 		if i >= 0 {
@@ -312,7 +326,7 @@ func (v *jobsView) reveal(a *App, id string) tea.Cmd {
 		return i >= 0
 	}
 	if find() {
-		return nil
+		return v.loadFiles(a)
 	}
 	g := slurm.Group{Lane: j.Lane, Bead: j.Link.Bead}
 	if g.Bead == "" {
@@ -321,11 +335,14 @@ func (v *jobsView) reveal(a *App, id string) tea.Cmd {
 	v.expanded[groupKey(&g)] = true
 	v.Rebuild(a)
 	find()
-	return nil
+	return v.loadFiles(a)
 }
 
 func (v *jobsView) Hints() []string {
-	return []string{"enter unfold", "w waited-on job", "[/] lane", "r reload"}
+	if v.out.id != "" {
+		return []string{"hjkl wbe {} gg move", "G follow", "/ n N search", "esc back"}
+	}
+	return []string{"enter output, unfold", "w waited-on job", "[/] lane", "r reload"}
 }
 
 func jobStyle(s slurm.State) lipgloss.Style {
@@ -396,6 +413,9 @@ func jobTime(j *slurm.Job, now time.Time) string {
 }
 
 func (v *jobsView) Render(a *App, w, h int) string {
+	if v.out.id != "" {
+		return v.renderOutput(a, w, h, time.Now())
+	}
 	top := cards(w, 4, card{chips: v.chips(a)})
 	h -= len(top)
 	v.height = h
@@ -426,7 +446,7 @@ func (v *jobsView) Render(a *App, w, h int) string {
 		}
 	}
 	if lw < w {
-		pane := v.pane(a, w-lw-3, now)
+		pane := v.pane(a, w-lw-3, h, now)
 		for i := range lines {
 			r := ""
 			if i < len(pane) {
@@ -555,7 +575,7 @@ func (v *jobsView) renderJob(a *App, r jobRow, sel bool, w int, now time.Time) s
 	if w >= wideCols {
 		gpu = " " + padRight(sDim.Render(j.GPU), 5)
 	}
-	right := " " + padLeft(sDim.Render(fmt.Sprintf("%dc", j.Cores)), 3) + gpu + " " + st.Render(padRight(j.Word, jobWordW)) + " " + padLeft(jobTime(j, now), jobTimeW)
+	right := " " + coresCell(j, w >= wideCols) + gpu + " " + st.Render(padRight(j.Word, jobWordW)) + " " + padLeft(jobTime(j, now), jobTimeW)
 
 	var note string
 	switch {
@@ -590,60 +610,4 @@ func (v *jobsView) renderJob(a *App, r jobRow, sel bool, w int, now time.Time) s
 		name = sDim.Render(name)
 	}
 	return left + padRight(name, room-lipgloss.Width(note)) + sDim.Render(note) + right
-}
-
-// pane shows the facts of the selected job beside a wide list.
-func (v *jobsView) pane(a *App, w int, now time.Time) []string {
-	j := v.current().job
-	if j == nil {
-		return nil
-	}
-	lines := []string{sSection.Render("Job "+j.ID) + " " + jobStyle(j.State).Render(j.Word)}
-	fact := func(name, val string) {
-		if val == "" {
-			return
-		}
-		for i, l := range strings.Split(ansi.Wrap(val, max(w-9, 10), "/"), "\n") {
-			if i > 0 {
-				name = ""
-			}
-			lines = append(lines, padRight(sDim.Render(name), 9)+l)
-		}
-	}
-	if j.Start.IsZero() && j.End.IsZero() {
-		fact("reason", j.Reason)
-	}
-	fact("lane", j.Lane)
-	bead := a.shortID(j.Link.Bead)
-	if is := a.snap.Find(j.Link.Bead); is != nil {
-		bead += " " + is.Title
-	}
-	switch {
-	case j.Link.Source == slurm.Guessed:
-		bead += " (guessed)"
-	case bead == "" && j.Link.Session != "":
-		bead = "unclear"
-	}
-	fact("bead", bead)
-	if j.Link.Session != "" {
-		_, label, _ := a.sessionBadge(j.Link.Session)
-		fact("session", label)
-	}
-	fact("cores", fmt.Sprint(j.Cores))
-	fact("gpu", j.GPU)
-	if !j.Eligible.IsZero() {
-		fact("queued", jobSpan(j.QueueTime(now)))
-	}
-	if !j.Start.IsZero() {
-		fact("ran", jobSpan(j.RunTime(now)))
-	}
-	if j.Restarts > 0 {
-		fact("requeued", fmt.Sprintf("%d×", j.Restarts))
-	}
-	if j.State == slurm.Failed {
-		fact("exit", j.ExitCode)
-	}
-	fact("dir", j.WorkDir)
-	fact("name", jobName(j))
-	return lines
 }

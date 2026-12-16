@@ -59,6 +59,7 @@ type Job struct {
 	Name     string // the command line, unless tspn was given a name
 	Lane     string // Slurm account
 	WorkDir  string
+	Node     string // where it runs; "" while pending and from accounting
 	State    State
 	Word     string // the state in words, e.g. "timeout"
 	Reason   string // why it is pending
@@ -73,6 +74,7 @@ type Job struct {
 	ExitCode string
 	Deps     []string // ids of the jobs it still waits on
 	Link     Link
+	Usage    Usage
 }
 
 // RunTime is how long the job has run, or ran; zero when it never started.

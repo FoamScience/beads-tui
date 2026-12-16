@@ -81,6 +81,7 @@ func parseQueue(b []byte) ([]Job, error) {
 			Name       string   `json:"name"`
 			Account    string   `json:"account"`
 			WorkDir    string   `json:"current_working_directory"`
+			Node       string   `json:"batch_host"`
 			State      []string `json:"job_state"`
 			Reason     string   `json:"state_reason"`
 			Priority   num      `json:"priority"`
@@ -98,7 +99,7 @@ func parseQueue(b []byte) ([]Job, error) {
 	}
 	jobs := make([]Job, 0, len(doc.Jobs))
 	for _, r := range doc.Jobs {
-		j := Job{ID: strconv.FormatInt(r.ID, 10), Name: r.Name, Lane: r.Account, WorkDir: r.WorkDir, Reason: r.Reason,
+		j := Job{ID: strconv.FormatInt(r.ID, 10), Name: r.Name, Lane: r.Account, WorkDir: r.WorkDir, Node: r.Node, Reason: r.Reason,
 			Priority: r.Priority.Number, Cores: int(r.CPUs.Number), GPU: gpuOf(r.TRES), Submit: r.Submit.time(),
 			Eligible: r.Eligible.time(), Restarts: r.Restarts, Deps: parseDeps(r.Dependency)}
 		switch {
