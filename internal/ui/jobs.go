@@ -60,6 +60,7 @@ func (a *App) jobsPoll() tea.Cmd {
 		qEvery = queueEvery
 	}
 	now, dir := time.Now(), slurm.FilesDir()
+	before := s.readings()
 	var cmds []tea.Cmd
 	if !s.historyBusy && now.Sub(s.historyAsked) >= hEvery {
 		s.historyBusy, s.historyAsked = true, now
@@ -67,6 +68,7 @@ func (a *App) jobsPoll() tea.Cmd {
 			m := jobsMsg{recorded: true}
 			m.history, m.histErr = slurm.History()
 			slurm.ReadLinks(dir, m.history)
+			slurm.ReadUsage(dir, m.history, nil)
 			return m
 		})
 	}
@@ -76,12 +78,18 @@ func (a *App) jobsPoll() tea.Cmd {
 			m := jobsMsg{queued: true, at: time.Now()}
 			m.queue, m.queueErr = slurm.Queue()
 			slurm.ReadLinks(dir, m.queue)
+			if open {
+				slurm.ReadUsage(dir, m.queue, before)
+			}
 			return m
 		})
 	}
 	if open && !s.cardsBusy && now.Sub(s.cardsAsked) >= queueEvery {
 		s.cardsBusy, s.cardsAsked = true, now
 		cmds = append(cmds, func() tea.Msg { return jobsMsg{withCards: true, cards: slurm.Cards()} })
+	}
+	if len(cmds) > 0 {
+		cmds = append(cmds, a.jobFiles())
 	}
 	return tea.Batch(cmds...)
 }
