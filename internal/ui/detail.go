@@ -89,8 +89,8 @@ func (d *detail) render(a *App, is *bd.Issue, w, h int) string {
 	if is.ID != d.id {
 		d.linkSel = -1
 	}
-	key := fmt.Sprintf("%s|%s|%s|%d|%s|%d|%d|%d|%v|%v|%v|%v|%d|%d|%d|%d", is.ID, is.UpdatedAt, is.Status, is.Priority, is.ExternalRef, is.EstimatedMinutes,
-		w, len(cs), fetched && cs != nil, a.snap.Loaded, d.collapsed, d.dark, d.linkSel, a.snapGen, a.relatedVer, a.editVer)
+	key := fmt.Sprintf("%s|%s|%s|%d|%s|%d|%d|%d|%v|%v|%v|%v|%d|%d|%d|%d|%s", is.ID, is.UpdatedAt, is.Status, is.Priority, is.ExternalRef, is.EstimatedMinutes,
+		w, len(cs), fetched && cs != nil, a.snap.Loaded, d.collapsed, d.dark, d.linkSel, a.snapGen, a.relatedVer, a.editVer, a.jobs.redrawKey(time.Now()))
 	if key != d.key {
 		reset := is.ID != d.id
 		d.id, d.key = is.ID, key
@@ -99,7 +99,7 @@ func (d *detail) render(a *App, is *bd.Issue, w, h int) string {
 	return d.pg.View()
 }
 
-var detailSections = []string{"description", "design", "acceptance", "notes", "comments", "deps", "related", "children", "refs", "sessions"}
+var detailSections = []string{"description", "design", "acceptance", "notes", "comments", "deps", "related", "children", "refs", "jobs", "sessions"}
 
 func (d *detail) content(a *App, is *bd.Issue, w int) string {
 	d.cand, d.candRel = d.cand[:0], d.candRel[:0]
@@ -188,6 +188,7 @@ func (d *detail) content(a *App, is *bd.Issue, w int) string {
 	section("related", "Related (& link)", related)
 	section("children", "Children", d.children(a, is, w))
 	section("refs", "Refs", refsBody(is))
+	section("jobs", "Jobs", d.jobs(a, is, w))
 	section("sessions", "Agent sessions", sessionsBody(a, is))
 	return b.String()
 }

@@ -212,7 +212,7 @@ func (a *App) write(desc string, mutate func(), args ...string) tea.Cmd {
 
 func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	m, cmd := a.handle(msg)
-	return m, tea.Batch(cmd, a.backgroundCmd())
+	return m, tea.Batch(cmd, a.backgroundCmd(), a.beadJobsCmd())
 }
 
 func (a *App) handle(msg tea.Msg) (tea.Model, tea.Cmd) {
@@ -355,6 +355,9 @@ func (a *App) handle(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return a, a.mergesDone(msg)
 	case flashMsg:
 		a.flash, a.flashErr, a.flashAt = msg.text, msg.err, time.Now()
+		return a, nil
+	case beadJobsMsg:
+		a.beadJobsRead(msg)
 		return a, nil
 	case commentsMsg:
 		if msg.err != nil {
@@ -510,6 +513,9 @@ func (a *App) key(msg tea.KeyPressMsg) tea.Cmd {
 			a.detail.moveLink(-1)
 			return nil
 		case "enter":
+			if id, ok := strings.CutPrefix(a.detail.selectedLink(), jobLink); ok {
+				return a.openJob(id)
+			}
 			if t := a.snap.Find(a.detail.selectedLink()); t != nil {
 				cur := ""
 				if a.override != nil {
@@ -618,7 +624,7 @@ func (a *App) key(msg tea.KeyPressMsg) tea.Cmd {
 		return nil
 	case "r":
 		if a.jobs != nil {
-			a.jobs.queueAsked, a.jobs.historyAsked = time.Time{}, time.Time{}
+			a.jobs.queueAsked, a.jobs.historyAsked, a.jobs.beadAsked = time.Time{}, time.Time{}, nil
 		}
 		return tea.Batch(a.load(), a.rescanMerges())
 	case "/":
