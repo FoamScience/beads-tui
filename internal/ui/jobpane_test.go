@@ -92,8 +92,11 @@ func TestJobPane(t *testing.T) {
 }
 
 func TestJobPaneKeepsOutputWhenShort(t *testing.T) {
-	for _, h := range []int{15, 24} {
+	for i, h := range []int{15, 24, 15, 24} {
 		runningJob(t)
+		if i > 1 {
+			jobFile(t, "21.cmd", strings.Repeat("a long command ", 100))
+		}
 		a := jobsApp(t, 140, h)
 		pressKeys(a, '!', 'j')
 		out := a.render()

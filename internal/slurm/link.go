@@ -39,18 +39,22 @@ func (j *Job) File(dir, ext string) string {
 	return p
 }
 
-// ReadLinks fills in the links tspn recorded for the jobs.
-func ReadLinks(dir string, jobs []Job) {
+// ReadRecords fills in the links, programs and commands tspn recorded for the jobs.
+func ReadRecords(dir string, jobs []Job) {
 	for i := range jobs {
-		if p := jobs[i].File(dir, ".bead"); p != "" {
+		j := &jobs[i]
+		if p := j.File(dir, ".bead"); p != "" {
 			b, _ := os.ReadFile(p)
-			jobs[i].Link = parseLink(string(b))
+			j.Link, j.Program = parseLink(string(b))
+		}
+		if p := j.File(dir, ".cmd"); p != "" {
+			b, _ := os.ReadFile(p)
+			j.Command = cleanLine(strings.Join(strings.Fields(string(b)), " "))
 		}
 	}
 }
 
-func parseLink(s string) Link {
-	var l Link
+func parseLink(s string) (l Link, program string) {
 	for line := range strings.Lines(s) {
 		k, v, _ := strings.Cut(strings.TrimSpace(line), "=")
 		switch k {
@@ -60,9 +64,11 @@ func parseLink(s string) Link {
 			l.Bead = v
 		case "source":
 			l.Source = v
+		case "program":
+			program = v
 		}
 	}
-	return l
+	return l, program
 }
 
 var reBeadArg = regexp.MustCompile(`(?:--bead[ =]|\bTSP_BEAD=)(\S+)`)
@@ -90,10 +96,10 @@ func Guess(jobs []*Job, prefix string, known func(id string) bool) {
 			continue
 		}
 		var explicit []string
-		if m := reBeadArg.FindStringSubmatch(j.Name); m != nil {
+		if m := reBeadArg.FindStringSubmatch(j.CommandLine()); m != nil {
 			explicit = ids(m[1])
 		}
-		dir, named := ids(j.WorkDir), ids(j.Name)
+		dir, named := ids(j.WorkDir), ids(j.CommandLine())
 		switch {
 		case len(explicit) > 0:
 			j.Link = Link{Bead: explicit[0], Source: Guessed}

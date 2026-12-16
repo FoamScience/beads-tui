@@ -3,6 +3,7 @@
 package slurm
 
 import (
+	"cmp"
 	"regexp"
 	"strings"
 	"time"
@@ -56,7 +57,9 @@ func parseState(s string) (State, string) {
 // Job is one Slurm job, from the queue or from accounting.
 type Job struct {
 	ID       string
-	Name     string // the command line, unless tspn was given a name
+	Name     string // a short name, or the command line on jobs without a recorded command
+	Command  string // the full command on one line; "" when tspn recorded none
+	Program  string // what past runs of the command are matched by; "" when tspn recorded none
 	Lane     string // Slurm account
 	WorkDir  string
 	Node     string // where it runs; "" while pending and from accounting
@@ -77,6 +80,9 @@ type Job struct {
 	Link     Link
 	Usage    Usage
 }
+
+// CommandLine is the recorded command, else the job name, which held it before tspn recorded commands.
+func (j *Job) CommandLine() string { return cmp.Or(j.Command, j.Name) }
 
 // RunTime is how long the job has run, or ran; zero when it never started.
 func (j *Job) RunTime(now time.Time) time.Duration {

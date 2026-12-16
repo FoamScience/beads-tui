@@ -5,12 +5,14 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 	"github.com/FoamScience/beads-tui/internal/bd"
+	"github.com/FoamScience/beads-tui/internal/slurm"
 	"github.com/charmbracelet/x/ansi"
 )
 
@@ -244,5 +246,213 @@ func TestJobsFailedStrip(t *testing.T) {
 	v.reveal(a, "1")
 	if out := ansi.Strip(a.render()); !strings.Contains(out, "expected 1m") {
 		t.Errorf("the check meant to fail is not marked in the tree\n%s", out)
+	}
+}
+
+// jobFile writes one of the files tspn keeps for a job.
+func jobFile(t *testing.T, name, text string) {
+	t.Helper()
+	dir := slurm.FilesDir()
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, name), []byte(text), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func stripIDs(v *jobsView) string {
+	var ids []string
+	for _, r := range v.rows {
+		if r.strip > 0 {
+			ids = append(ids, r.job.ID)
+		}
+	}
+	return strings.Join(ids, " ")
+}
+
+func TestJobsWithRecordedCommand(t *testing.T) {
+	long := "trec run --repo r --tier branch --bead t-a.1 \\\n  --junit /o/" + strings.Repeat("deep/", 20) + "o.xml -- bash -c 'make build &&\n\x1b[2J  ./gate.sh \a LASTWORD'"
+	fakeSlurm(t, `{"jobs": []}`,
+		finished("1", "beta", "FAILED", "dig gate", time.Minute)+
+			finished("2", "beta", "FAILED", "TSP_BEAD=t-a.3 ./old.sh\n  --second line", 2*time.Minute)+
+			finished("3", "beta", "FAILED", "hud layout", 3*time.Minute)+
+			finished("4", "beta", "COMPLETED", "nozzle fit again", 4*time.Minute)+
+			finished("5", "beta", "FAILED", "nozzle fit", 5*time.Minute)+
+			finished("6", "beta", "COMPLETED", "lint is clean", 6*time.Minute)+
+			finished("7", "beta", "FAILED", "make -j 4 lint", 7*time.Minute))
+	jobFile(t, "1.bead", "program=gate.sh\n")
+	jobFile(t, "1.cmd", long)
+	jobFile(t, "3.bead", "program=make hud\n")
+	jobFile(t, "3.cmd", "trec run --label fail-first -- make hud")
+	for _, id := range []string{"4", "5"} {
+		jobFile(t, id+".bead", "program=make fit\n")
+		jobFile(t, id+".cmd", "timeout 60 make fit TRY="+id)
+	}
+	jobFile(t, "6.bead", "program=make lint\n")
+
+	a := jobsApp(t, 200, 50)
+	pressKeys(a, '!')
+	v := a.views[a.active].(*jobsView)
+	if got := stripIDs(v); got != "1 2" {
+		t.Errorf("strip shows %q, want 1 and 2: 3 was meant to fail, 5 and 7 passed later", got)
+	}
+	for id, bead := range map[string]string{"1": "t-a.1", "2": "t-a.3"} {
+		if got := a.jobs.byID[id].Link; got != (slurm.Link{Bead: bead, Source: slurm.Guessed}) {
+			t.Errorf("job %s: %+v, want a guessed %s", id, got, bead)
+		}
+	}
+	split := func() (list, pane string) {
+		t.Helper()
+		out := a.render()
+		checkSize(t, out, 200, 50)
+		if strings.Contains(out, "\x1b[2J") || strings.Contains(out, "\a") {
+			t.Error("control characters of the command reach the screen")
+		}
+		for _, l := range strings.Split(ansi.Strip(out), "\n") {
+			left, right, _ := strings.Cut(l, "│ ")
+			list, pane = list+left+"\n", pane+right+"\n"
+		}
+		return list, pane
+	}
+	list, pane := split()
+	if !strings.Contains(list, "dig gate") || strings.Contains(list, "trec run") {
+		t.Errorf("the list does not show job 1 by its short name\n%s", list)
+	}
+	for _, want := range []string{"dig gate", "trec run --repo r", "make build &&", "LASTWORD"} {
+		if !strings.Contains(pane, want) {
+			t.Errorf("no %q in the pane\n%s", want, pane)
+		}
+	}
+	pressKeys(a, 'j')
+	list, pane = split()
+	for _, out := range []string{list, pane} {
+		if !strings.Contains(out, "TSP_BEAD=t-a.3 ./old.sh --second line") {
+			t.Errorf("job 2 without a recorded command does not show its name as the command\n%s", out)
+		}
+	}
+
+	jobFile(t, "1.cmd", strings.Repeat("word ", 20000))
+	a = jobsApp(t, 200, 50)
+	pressKeys(a, '!')
+	if _, pane = split(); strings.Count(pane, "word") > 200 || !strings.Contains(pane, "output") {
+		t.Errorf("a very long command fills the pane\n%s", pane)
+	}
+}
+
+func TestJobsFailedStripWithBeads(t *testing.T) {
+	fakeSlurm(t, `{"jobs": []}`,
+		finished("1", "beta", "COMPLETED", "hud again", time.Minute)+
+			finished("2", "alpha", "FAILED", "hud", 2*time.Minute)+
+			finished("3", "alpha", "FAILED", "hud", 3*time.Minute))
+	jobFile(t, "1.bead", "program=make hud\nbead=t-a.1\nsource=explicit\n")
+	jobFile(t, "2.bead", "program=make hud\nbead=t-a.1\nsource=workdir\n")
+	jobFile(t, "3.bead", "program=make hud\nbead=t-a.3\nsource=session\n")
+	a := jobsApp(t, 120, 40)
+	pressKeys(a, '!')
+	if got := stripIDs(a.views[a.active].(*jobsView)); got != "3" {
+		t.Errorf("strip shows %q, want only 3: the bead of 2 passed later, from another lane", got)
+	}
+}
+
+// A sacct that takes its time holds back neither the queue nor its later reads.
+func TestJobsTabWithSlowAccounting(t *testing.T) {
+	calls := fakeSlurm(t, jobsQueue, "")
+	gate := filepath.Join(t.TempDir(), "gate")
+	if err := syscall.Mkfifo(gate, 0o600); err != nil {
+		t.Skip(err)
+	}
+	script := "#!/bin/sh\necho sacct >> " + filepath.Join(os.Getenv("PATH"), "calls") + "\nIFS= read -r l < " + gate + "\nprintf '%s\\n' \"$l\"\n"
+	if err := os.WriteFile(filepath.Join(os.Getenv("PATH"), "sacct"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	a := jobsApp(t, 100, 30)
+	msgs := make(chan tea.Msg, 16)
+	var start func(tea.Cmd)
+	start = func(c tea.Cmd) {
+		if c == nil {
+			return
+		}
+		go func() {
+			switch m := c().(type) {
+			case tea.BatchMsg:
+				for _, c := range m {
+					start(c)
+				}
+			default:
+				msgs <- m
+			}
+		}()
+	}
+	await := func(what string, want func(jobsMsg) bool) {
+		t.Helper()
+		for end := time.After(5 * time.Second); ; {
+			select {
+			case m := <-msgs:
+				a.Update(m)
+				if j, ok := m.(jobsMsg); ok && want(j) {
+					return
+				}
+			case <-end:
+				t.Fatalf("no answer of the %s", what)
+			}
+		}
+	}
+	_, cmd := a.Update(tea.KeyPressMsg{Code: '!', Text: "!"})
+	start(cmd)
+	await("queue", func(m jobsMsg) bool { return m.queued })
+	if out := ansi.Strip(a.render()); !strings.Contains(out, "solve") || strings.Contains(out, "unavailable") {
+		t.Errorf("the queue does not show while sacct runs\n%s", out)
+	}
+	a.jobs.queueAsked, a.jobs.historyAsked = time.Time{}, time.Time{}
+	start(a.jobsPoll())
+	await("queue's second read", func(m jobsMsg) bool { return m.queued })
+	if n := calls("sacct"); n != 1 {
+		t.Errorf("%d sacct runs at once, want 1", n)
+	}
+	if err := os.WriteFile(gate, []byte(finished("5", "alpha", "FAILED", "late gate", time.Minute)), 0); err != nil {
+		t.Fatal(err)
+	}
+	await("accounting", func(m jobsMsg) bool { return m.recorded })
+	if out := ansi.Strip(a.render()); !strings.Contains(out, "late gate") {
+		t.Errorf("no finished job once sacct answered\n%s", out)
+	}
+}
+
+func TestJobsTabWhenOneReadFails(t *testing.T) {
+	fakeSlurm(t, jobsQueue, "")
+	a := jobsApp(t, 120, 30)
+	pressKeys(a, '!')
+	for _, name := range []string{"sacct", "nvidia-smi"} {
+		script := "#!/bin/sh\necho " + name + " is down >&2\nexit 9\n"
+		if err := os.WriteFile(filepath.Join(os.Getenv("PATH"), name), []byte(script), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	fresh := jobsApp(t, 120, 30)
+	pressKeys(fresh, '!')
+	a.jobs.historyAsked, a.jobs.cardsAsked = time.Time{}, time.Time{}
+	run(a, a.jobsPoll())
+	for _, c := range []struct {
+		a    *App
+		want []string
+	}{
+		{fresh, []string{"solve", "finished jobs unavailable: sacct is down", "GPU unavailable: nvidia-smi is down"}},
+		{a, []string{"solve", "finished jobs not updated since", "GPU not updated since", "37%"}},
+	} {
+		out := ansi.Strip(c.a.render())
+		for _, want := range c.want {
+			if !strings.Contains(out, want) {
+				t.Errorf("no %q in\n%s", want, out)
+			}
+		}
+	}
+	if err := os.Remove(filepath.Join(os.Getenv("PATH"), "nvidia-smi")); err != nil {
+		t.Fatal(err)
+	}
+	none := jobsApp(t, 120, 30)
+	pressKeys(none, '!')
+	if out := ansi.Strip(none.render()); strings.Contains(out, "GPU") {
+		t.Errorf("a machine without nvidia-smi reports on its GPU\n%s", out)
 	}
 }

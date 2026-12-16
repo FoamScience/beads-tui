@@ -18,10 +18,10 @@ func BeadHistory(id string, since time.Time) ([]*Job, error) {
 	if err != nil {
 		return nil, err
 	}
-	ReadLinks(FilesDir(), jobs)
+	ReadRecords(FilesDir(), jobs)
 	var out []*Job
 	for _, j := range jobs {
-		if j.Link.Bead == id || j.Link == (Link{}) && (strings.Contains(j.WorkDir, id) || strings.Contains(j.Name, id)) {
+		if j.Link.Bead == id || j.Link == (Link{}) && (strings.Contains(j.WorkDir, id) || strings.Contains(j.CommandLine(), id)) {
 			out = append(out, &j)
 		}
 	}

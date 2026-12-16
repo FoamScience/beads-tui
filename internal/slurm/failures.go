@@ -8,7 +8,8 @@ import (
 )
 
 var (
-	reFailFirst = regexp.MustCompile(`--label[ =]fail-first(?:\s|$)`)
+	reFailFirst = regexp.MustCompile(`--label[ =]fail-first`)
+	reFailName  = regexp.MustCompile(`(?:^|\s)[^\s/]*fail-?first`) // a word of the name, not a directory
 	reTrec      = regexp.MustCompile(`(?:^|[\s/])trec run\s`)
 	reScene     = regexp.MustCompile(`[A-Za-z0-9_]+\.gd`)
 	reCd        = regexp.MustCompile(`^cd [^ ]+ && `)
@@ -20,10 +21,12 @@ var (
 )
 
 // FailedAsExpected tells whether the job is a failed check that was run to see it fail.
-func (j *Job) FailedAsExpected() bool { return j.State == Failed && reFailFirst.MatchString(j.Name) }
+func (j *Job) FailedAsExpected() bool {
+	return j.State == Failed && (reFailName.MatchString(j.Name) || reFailFirst.MatchString(j.CommandLine()))
+}
 
 // program names what a command runs whatever its arguments, such as "make test" or "bash gate.sh". It
-// follows tspn's key(), which sizes a job by the past runs of its program, but sees through trec run.
+// stands in for the program tspn records, on jobs without one.
 func program(name string) string {
 	s := strings.TrimSpace(name)
 	if at := reTrec.FindStringIndex(s); at != nil {
@@ -76,10 +79,14 @@ type Failure struct {
 func Failures(jobs []*Job) []Failure {
 	type key struct{ bead, lane, program string }
 	keyOf := func(j *Job) key {
-		if j.Link.Bead != "" {
-			return key{bead: j.Link.Bead, program: program(j.Name)}
+		k := key{bead: j.Link.Bead, program: j.Program}
+		if k.bead == "" {
+			k.lane = j.Lane
 		}
-		return key{lane: j.Lane, program: program(j.Name)}
+		if k.program == "" {
+			k.program = program(j.CommandLine())
+		}
+		return k
 	}
 	good := map[key]*Job{}
 	for _, j := range jobs {
