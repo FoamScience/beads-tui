@@ -142,8 +142,12 @@ var historyFields = []string{"JobID", "Account", "State", "Submit", "Eligible", 
 
 // History lists the jobs that ended within HistoryWindow, with one sacct call.
 func History() ([]Job, error) {
-	out, err := output(historyTimeout, []string{"SLURM_TIME_FORMAT=%s"}, "sacct", "-a", "-X", "-n", "-P", "--delimiter="+fieldSep,
-		"-S", fmt.Sprintf("now-%dhours", int(HistoryWindow.Hours())), "-o", strings.Join(historyFields, ","))
+	return sacct("-S", fmt.Sprintf("now-%dhours", int(HistoryWindow.Hours())))
+}
+
+func sacct(args ...string) ([]Job, error) {
+	out, err := output(historyTimeout, []string{"SLURM_TIME_FORMAT=%s"}, "sacct", append([]string{"-a", "-X", "-n", "-P",
+		"--delimiter=" + fieldSep, "-o", strings.Join(historyFields, ",")}, args...)...)
 	if err != nil {
 		return nil, err
 	}
@@ -161,7 +165,8 @@ func parseHistory(s string) []Job {
 	var jobs []Job
 	kept := false // whether the last record is in jobs
 	for line := range strings.Lines(s) {
-		f := strings.SplitN(strings.TrimRight(line, "\n"), fieldSep, len(historyFields))
+		// cloned so that keeping a few jobs does not keep the whole output in memory
+		f := strings.SplitN(strings.Clone(strings.TrimRight(line, "\n")), fieldSep, len(historyFields))
 		if len(f) < len(historyFields) {
 			if kept { // the rest of a job name with a line break
 				jobs[len(jobs)-1].Name += "\n" + strings.TrimSuffix(line, "\n")

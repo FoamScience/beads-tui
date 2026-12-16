@@ -27,6 +27,12 @@ type jobStore struct {
 	cardsAsked               time.Time
 
 	queueBusy, historyBusy, cardsBusy bool // a read is running
+
+	beads     map[string]beadRuns  // finished runs per bead opened so far, beyond the tab's window
+	beadAsked map[string]time.Time // when each bead's accounting was last asked for, since the last r
+	beadBusy  bool
+	pinned    *slurm.Job // opened from a bead's detail; stays listed in the tab whatever its age
+	ver       int        // bumped when a read lands, so the detail pane redraws
 }
 
 // jobsMsg is the answer of one read: the queue, the finished jobs or the cards.
@@ -48,7 +54,7 @@ func (a *App) jobsPoll() tea.Cmd {
 	}
 	qEvery, hEvery := jobsHiddenGap, jobsHiddenGap
 	open := a.views[a.active].Name() == "Jobs"
-	if open {
+	if open || a.showsLiveJob() {
 		qEvery, hEvery = queueEvery, historyEvery
 	} else if a.awaitsJobs() {
 		qEvery = queueEvery
@@ -92,6 +98,10 @@ func (a *App) awaitsJobs() bool {
 
 func (a *App) jobsRead(m jobsMsg) tea.Cmd {
 	s := a.jobs
+	s.ver++
+	if m.recorded {
+		s.keepFinished()
+	}
 	if m.queued {
 		s.queueBusy = false
 		if s.queueErr = m.queueErr; m.queueErr == nil {
@@ -122,6 +132,10 @@ func (s *jobStore) link(a *App) {
 		s.byID[j.ID] = j
 	}
 	s.failures = slurm.Failures(s.all)
+	if p := s.pinned; p != nil && s.byID[p.ID] == nil {
+		s.all = append(s.all, p)
+		s.byID[p.ID] = p
+	}
 }
 
 // newFailure tells whether a job failed since the Jobs tab last showed its failures.
