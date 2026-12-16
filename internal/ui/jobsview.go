@@ -17,7 +17,6 @@ import (
 const (
 	failuresShown = 5 // rows of the failed strip before it folds
 	jobIndentMax  = 8 // nesting levels drawn; a longer chain stays at this depth
-	jobWordW      = 10
 	jobTimeW      = 6
 )
 
@@ -81,7 +80,7 @@ func (v *jobsView) addFailures(fs []slurm.Failure) {
 		return
 	}
 	const fold = "failures"
-	v.rows = append(v.rows, jobRow{text: sErr.Render("failed in the last 24 h, no success since"), right: sErr.Render(fmt.Sprint(len(fs)))})
+	v.rows = append(v.rows, jobRow{text: stateCount(slurm.Failed, len(fs)) + sDim.Render("  24h")})
 	shown := fs
 	if len(fs) > failuresShown && !v.expanded[fold] {
 		shown = fs[:failuresShown]
@@ -90,9 +89,9 @@ func (v *jobsView) addFailures(fs []slurm.Failure) {
 		v.rows = append(v.rows, jobRow{key: "failed " + f.Job.ID, job: f.Job, strip: f.Count})
 	}
 	if len(fs) > failuresShown {
-		text := fmt.Sprintf("+%d more", len(fs)-failuresShown)
+		text := fmt.Sprintf("+%d", len(fs)-failuresShown)
 		if v.expanded[fold] {
-			text = "show fewer"
+			text = fmt.Sprintf("−%d", len(fs)-failuresShown)
 		}
 		v.rows = append(v.rows, jobRow{key: fold, fold: fold, text: foldMark(v.expanded[fold]) + sErr.Render(text)})
 	}
@@ -108,10 +107,10 @@ func foldMark(open bool) string {
 func (v *jobsView) addLane(a *App, l *slurm.Lane) {
 	var counts []string
 	if l.Running > 0 {
-		counts = append(counts, sBlue.Render(fmt.Sprintf("%d running", l.Running)))
+		counts = append(counts, stateCount(slurm.Running, l.Running))
 	}
 	if l.Waiting > 0 {
-		counts = append(counts, sRule.Render(fmt.Sprintf("%d waiting", l.Waiting)))
+		counts = append(counts, stateCount(slurm.Pending, l.Waiting))
 	}
 	if cores := a.jobs.laneCores(l.Name); cores != "" {
 		counts = append(counts, cores)
@@ -119,7 +118,7 @@ func (v *jobsView) addLane(a *App, l *slurm.Lane) {
 	if len(v.rows) > 0 {
 		v.rows = append(v.rows, jobRow{})
 	}
-	v.rows = append(v.rows, jobRow{lane: true, text: sSection.Render(l.Name), right: strings.Join(counts, " ")})
+	v.rows = append(v.rows, jobRow{lane: true, text: sSection.Render(l.Name), right: strings.Join(counts, "  ")})
 	for _, g := range l.Groups {
 		v.addGroup(a, g)
 	}
@@ -131,7 +130,7 @@ func (v *jobsView) addGroup(a *App, g *slurm.Group) {
 	id := groupKey(g)
 	head := jobRow{key: "group " + id, issue: a.snap.Find(g.Bead), text: v.groupTitle(a, g)}
 	if g.Guessed() {
-		head.right = sDim.Render("guessed")
+		head.right = sDim.Render("~")
 	}
 	if len(g.Live) == 0 {
 		head.fold = id
@@ -168,12 +167,12 @@ func (v *jobsView) groupTitle(a *App, g *slurm.Group) string {
 	}
 	switch {
 	case g.Bead != "":
-		return sBold.Render(a.shortID(g.Bead)) + sDim.Render(" not in the DB")
+		return sDim.Render(icBeads+" ?") + " " + sBold.Render(a.shortID(g.Bead))
 	case g.Session != "":
 		_, label, _ := a.sessionBadge(g.Session)
-		return "session " + label + sWarn.Render(", bead unclear")
+		return sDim.Render(icSession) + " " + label + " " + sWarn.Render(icBeads+" ?")
 	}
-	return sDim.Render("unlinked")
+	return sDim.Render(icUnlinked)
 }
 
 func doneText(done []*slurm.Job) string {
@@ -185,19 +184,16 @@ func doneText(done []*slurm.Job) string {
 		}
 		n[j.State]++
 	}
-	out := sOK.Render(fmt.Sprintf("%d done", n[slurm.Completed]))
-	for _, s := range []struct {
-		st   slurm.State
-		word string
-	}{{slurm.Failed, "failed"}, {slurm.Cancelled, "cancelled"}, {slurm.Requeued, "requeued"}} {
-		if n[s.st] > 0 {
-			out += sDim.Render(", ") + jobStyle(s.st).Render(fmt.Sprintf("%d %s", n[s.st], s.word))
+	var out []string
+	for _, s := range []slurm.State{slurm.Completed, slurm.Failed, slurm.Cancelled, slurm.Requeued} {
+		if n[s] > 0 {
+			out = append(out, stateCount(s, n[s]))
 		}
 	}
 	if expected > 0 {
-		out += sDim.Render(fmt.Sprintf(", %d failed as expected", expected))
+		out = append(out, sDim.Render(fmt.Sprintf("%s %d", icExpected, expected)))
 	}
-	return out
+	return strings.Join(out, "  ")
 }
 
 func (v *jobsView) current() jobRow {
@@ -363,11 +359,6 @@ func jobStyle(s slurm.State) lipgloss.Style {
 	return sRule
 }
 
-var jobGlyph = map[slurm.State]string{
-	slurm.Running: icWorking, slurm.Pending: icWaitBg, slurm.Waiting: "⋯", slurm.Requeued: "↻", slurm.Ended: "·",
-	slurm.Completed: "✓", slurm.Failed: "✗", slurm.Cancelled: "⊘",
-}
-
 // jobName is the job's name on one line, with the home directory shortened.
 func jobName(j *slurm.Job) string {
 	return shortHomes(strings.Join(strings.Fields(ansi.Strip(j.Name)), " "))
@@ -500,8 +491,8 @@ func (v *jobsView) chips(a *App) []string {
 		out = append(out, readError("GPU", s.cardsAt, s.cardsErr))
 	}
 	for _, c := range s.cards {
-		out = append(out, fmt.Sprintf("%s %s %d%%", sDim.Render("GPU"), progressBar(c.Use, 100, 5), c.Use),
-			fmt.Sprintf("%s %.1f/%.1f GiB", sDim.Render("VRAM"), float64(c.Used)/1024, float64(c.Total)/1024))
+		out = append(out, fmt.Sprintf("%s %s %d%%", sDim.Render(icGPU), progressBar(c.Use, 100, 5), c.Use),
+			fmt.Sprintf("%s %.1f/%.1f GiB", sDim.Render(icGPU+" "+icMemory), float64(c.Used)/1024, float64(c.Total)/1024))
 	}
 	if s.board.QueueAt.IsZero() {
 		return out
@@ -514,11 +505,11 @@ func (v *jobsView) chips(a *App) []string {
 		}
 	}
 	if len(held) > 0 {
-		out = append(out, sDim.Render("held by ")+strings.Join(held, " "))
+		out = append(out, sDim.Render(icGPU+" ← ")+strings.Join(held, " "))
 	} else if len(s.cards) > 0 {
-		out = append(out, sDim.Render("held by no job"))
+		out = append(out, sDim.Render(icGPU+" ← ∅"))
 	}
-	return append(out, sBlue.Render(fmt.Sprintf(icWorking+" %d running", running)), sRule.Render(fmt.Sprintf(icWaitBg+" %d waiting", waiting)))
+	return append(out, stateCount(slurm.Running, running), stateCount(slurm.Pending, waiting))
 }
 
 // counts is how many jobs run and how many are pending for any reason.
@@ -566,23 +557,15 @@ func (v *jobsView) renderRow(a *App, r jobRow, sel bool, w int, now time.Time) s
 
 func (v *jobsView) renderJob(a *App, r jobRow, sel bool, w int, now time.Time) string {
 	j := r.job
-	st := jobStyle(j.State)
-	if j.FailedAsExpected() {
-		st = sDim
-	}
 	indent := "  " + strings.Repeat("  ", min(r.depth, jobIndentMax))
 	if r.depth > 0 {
 		indent = indent[:len(indent)-2] + sRule.Render("└ ")
 	}
-	left := indent + st.Render(jobGlyph[j.State]) + " " + sDim.Render(padRight(j.ID, v.idW)) + " "
+	left := indent + jobIcon(j) + " " + sDim.Render(padRight(j.ID, v.idW)) + " "
 	if j.Link.Source == slurm.Guessed {
 		left += sDim.Render("~")
 	}
-	gpu := ""
-	if w >= wideCols {
-		gpu = " " + padRight(sDim.Render(j.GPU), 5)
-	}
-	right := " " + coresCell(j, w >= wideCols) + gpu + " " + st.Render(padRight(j.Word, jobWordW)) + " " + padLeft(jobTime(j, now), jobTimeW)
+	right := " " + coresCell(j, w >= wideCols) + " " + padRight(sDim.Render(gpuGlyph[j.GPU]), 1) + " " + padLeft(jobTime(j, now), jobTimeW)
 
 	var note string
 	switch {
@@ -597,9 +580,7 @@ func (v *jobsView) renderJob(a *App, r jobRow, sel bool, w int, now time.Time) s
 		for i, id := range r.waits {
 			refs[i] = jobRef(a, id)
 		}
-		note = "waits for " + strings.Join(refs, ", ")
-	case j.FailedAsExpected():
-		note = "expected " + age(j.End)
+		note = "← " + strings.Join(refs, ", ")
 	case !j.State.Live():
 		note = age(j.End)
 	}

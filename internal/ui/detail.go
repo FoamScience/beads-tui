@@ -383,9 +383,9 @@ func sessionsBody(a *App, is *bd.Issue) string {
 
 // Link placeholders are private-use runes, one cell wide like the cursor that replaces them,
 // so truncation measures link rows the same as any other row.
-const linkBase = 0xF0000
+const linkBase = 0x100000
 
-var linkMarker = regexp.MustCompile("[\U000F0000-\U000FFFFD]")
+var linkMarker = regexp.MustCompile("[\U00100000-\U0010FFFD]")
 
 // mark leaves a one-cell placeholder that resolveLinks turns into the link cursor or a space.
 func (d *detail) mark(id string) string {

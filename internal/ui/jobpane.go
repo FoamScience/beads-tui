@@ -108,9 +108,9 @@ func (s *jobStore) laneCores(lane string) string {
 	case held == 0:
 		return ""
 	case !all:
-		return sDim.Render(fmt.Sprintf("%dc held", held))
+		return sDim.Render(fmt.Sprintf("%s %dc", icCores, held))
 	}
-	return sDim.Render(fmt.Sprintf("%.1f/%dc busy", busy, held))
+	return sDim.Render(fmt.Sprintf("%s %.1f/%dc", icCores, busy, held))
 }
 
 // loadFiles reads the files of the job in the pager, or else in the pane, unless they were just read or
@@ -211,7 +211,7 @@ func (v *jobsView) renderOutput(a *App, w, h int, now time.Time) string {
 	title := sSection.Render("Job " + o.id)
 	var facts []string
 	if j := a.jobs.byID[o.id]; j != nil {
-		title += " " + jobStyle(j.State).Render(j.Word) + " " + jobTime(j, now) + "  " + jobName(j)
+		title += " " + jobIcon(j) + " " + jobTime(j, now) + "  " + jobName(j)
 		usage := usageFacts(j)
 		if v.files.id == j.ID {
 			usage = append(usage, gpuFacts(j, v.files.gpu, 1)...)
@@ -225,19 +225,19 @@ func (v *jobsView) renderOutput(a *App, w, h int, now time.Time) string {
 	lines := append([]string{title}, strings.Split(ansi.Wrap(strings.Join(facts, sDim.Render(" · ")), w, ""), "\n")...)
 	var notes []string
 	if o.tail.Cut {
-		notes = append(notes, fmt.Sprintf("the last %s of %s", bytesText(pagerTail), bytesText(o.tail.Size)))
+		notes = append(notes, fmt.Sprintf("…%s/%s", bytesText(pagerTail), bytesText(o.tail.Size)))
 	}
 	follows := o.follows()
 	switch {
 	case !o.read:
-		notes = append(notes, "reading…")
+		notes = append(notes, "…")
 	case v.files.final && v.files.tail == o.tail:
 	case follows:
-		notes = append(notes, "following")
+		notes = append(notes, "⇣")
 	default:
-		notes = append(notes, "held, G follows")
+		notes = append(notes, icPaused+" G ⇣")
 	}
-	lines = append(lines, ruled("output", strings.Join(notes, ", "), w))
+	lines = append(lines, ruled(icOutput, strings.Join(notes, "  "), w))
 	for i := range lines {
 		lines[i] = ansi.Truncate(lines[i], w, "…")
 	}
@@ -246,7 +246,7 @@ func (v *jobsView) renderOutput(a *App, w, h int, now time.Time) string {
 	if key := fmt.Sprint(w); o.read && o.drawn != key {
 		text := o.tail.Text
 		if text == "" {
-			text = sDim.Render("no output")
+			text = sDim.Render("∅")
 		}
 		o.pg.SetContent(ansi.Hardwrap(text, w, true), false)
 		if follows {
@@ -280,54 +280,43 @@ func bytesText(n int64) string {
 	return fmt.Sprintf("%d B", n)
 }
 
-// usageFacts is the CPU and memory lines of the pane, as name and value.
+// usageFacts is the CPU and memory lines of the pane, as symbol and value.
 func usageFacts(j *slurm.Job) [][2]string {
 	if j.Start.IsZero() {
 		return nil
 	}
 	u, live := j.Usage, j.State == slurm.Running
-	if !u.Known() {
-		if live {
-			return [][2]string{{"cpu", fmt.Sprintf("%d cores, usage not readable", j.Cores)}}
-		}
-		return [][2]string{{"cpu", fmt.Sprintf("%d cores, usage not recorded", j.Cores)}}
-	}
-	cpu := fmt.Sprintf("%d cores, use not recorded", j.Cores)
+	cpu := fmt.Sprintf("ø ?/%dc", j.Cores)
 	if u.HasCPU {
-		cpu = fmt.Sprintf("%.1f of %d cores on average", u.Busy(), j.Cores)
+		cpu = fmt.Sprintf("ø %.1f/%dc", u.Busy(), j.Cores)
 		if u.HasNow && live {
-			cpu = fmt.Sprintf("%.1f cores now, ", u.Now) + cpu
+			cpu = fmt.Sprintf("%.1f  ", u.Now) + cpu
 		}
 	}
-	out := [][2]string{{"cpu", cpu}}
-	wait := "not recorded, so too few cores would not show"
-	if u.HasWait {
-		wait = fmt.Sprintf("for a core %.0f%% of the time", 100*u.Waited())
-	}
-	out = append(out, [2]string{"waited", wait})
 	switch u.Judge(j.Cores) {
 	case slurm.Over:
-		plural := "s"
-		if u.Fit() == 1 {
-			plural = ""
-		}
-		out = append(out, [2]string{"request", sWarn.Render(fmt.Sprintf("%s %d core%s would do", verdictMark[slurm.Over], u.Fit(), plural))})
+		cpu += "  " + sWarn.Render(fmt.Sprintf("%s %dc", verdictMark[slurm.Over], u.Fit()))
 	case slurm.Under:
-		out = append(out, [2]string{"request", sWarn.Render(fmt.Sprintf("%s more than %d cores", verdictMark[slurm.Under], j.Cores))})
-	default:
-		if !u.Judged() {
-			out = append(out, [2]string{"request", sDim.Render("judged after 1 min of running")})
-		}
+		cpu += "  " + sWarn.Render(fmt.Sprintf("%s >%dc", verdictMark[slurm.Under], j.Cores))
 	}
+	out := [][2]string{{icCores, cpu}}
+	if !u.Known() {
+		return out
+	}
+	wait := "?"
+	if u.HasWait {
+		wait = fmt.Sprintf("%.0f%%", 100*u.Waited())
+	}
+	out = append(out, [2]string{icCores + " " + icWaitBg, wait})
 	var mem []string
 	if u.Mem > 0 && live {
-		mem = append(mem, bytesText(u.Mem)+" now")
+		mem = append(mem, bytesText(u.Mem))
 	}
 	if u.Peak > 0 {
-		mem = append(mem, "peak "+bytesText(u.Peak))
+		mem = append(mem, "▲ "+bytesText(u.Peak))
 	}
 	if len(mem) > 0 {
-		out = append(out, [2]string{"memory", strings.Join(mem, ", ")})
+		out = append(out, [2]string{icMemory, strings.Join(mem, "  ")})
 	}
 	return out
 }
@@ -337,9 +326,9 @@ func gpuFacts(j *slurm.Job, samples []slurm.GPUSample, w int) [][2]string {
 	if j.GPU == "" || j.Start.IsZero() {
 		return nil
 	}
-	held := map[string]string{"shard": "a share of the card", "card": "the whole card"}[j.GPU]
+	held := gpuGlyph[j.GPU]
 	if len(samples) == 0 {
-		return [][2]string{{"gpu", held + ", no samples"}}
+		return [][2]string{{icGPU, held + "  ø ?"}}
 	}
 	use, mem := make([]int, len(samples)), make([]int, len(samples))
 	useSum, memSum, peak := 0, 0, 0
@@ -351,12 +340,12 @@ func gpuFacts(j *slurm.Job, samples []slurm.GPUSample, w int) [][2]string {
 	gib := func(mib int) string { return bytesText(int64(mib) << 20) }
 	useNow, memNow := "", ""
 	if j.State == slurm.Running {
-		useNow, memNow = fmt.Sprintf("%d%% now, ", last.Use), gib(last.Mem)+" now, "
+		useNow, memNow = fmt.Sprintf("%d%%  ", last.Use), gib(last.Mem)+"  "
 	}
 	return [][2]string{
-		{"gpu", fmt.Sprintf("%s%d%% on average, %s", useNow, useSum/n, held)},
+		{icGPU, fmt.Sprintf("%s  %sø %d%%", held, useNow, useSum/n)},
 		{"", sAccent.Render(sparkline(use, 100, w))},
-		{"vram", fmt.Sprintf("%s%s on average, peak %s", memNow, gib(memSum/n), gib(peak))},
+		{icGPU + " " + icMemory, fmt.Sprintf("%sø %s  ▲ %s", memNow, gib(memSum/n), gib(peak))},
 		{"", sAccent.Render(sparkline(mem, peak, w))},
 	}
 }
@@ -421,8 +410,8 @@ func (v *jobsView) pane(a *App, w, h int, now time.Time) []string {
 	if j == nil {
 		return nil
 	}
-	const nameW, commandLines, recordedLines = 9, 3, 10
-	lines := []paneLine{{sSection.Render("Job "+j.ID) + " " + jobStyle(j.State).Render(j.Word), dropNever}}
+	const nameW, commandLines, recordedLines = 4, 3, 10
+	lines := []paneLine{{sSection.Render("Job "+j.ID) + " " + jobIcon(j) + " " + jobStyle(j.State).Render(j.Word), dropNever}}
 	add := func(name, val string, drop int) {
 		if val == "" {
 			return
@@ -437,30 +426,30 @@ func (v *jobsView) pane(a *App, w, h int, now time.Time) []string {
 	fact := func(name, val string) { add(name, val, dropFact) }
 	minor := func(name, val string) { add(name, val, dropMinor) }
 	if j.Start.IsZero() && j.End.IsZero() {
-		fact("reason", j.Reason)
+		fact(icReason, j.Reason)
 	}
-	minor("lane", j.Lane)
+	minor(icLane, j.Lane)
 	bead := a.shortID(j.Link.Bead)
 	if is := a.snap.Find(j.Link.Bead); is != nil {
 		bead += " " + is.Title
 	}
 	switch {
 	case j.Link.Source == slurm.Guessed:
-		bead += " (guessed)"
+		bead = "~" + bead
 	case bead == "" && j.Link.Session != "":
-		bead = "unclear"
+		bead = "?"
 	}
-	fact("bead", bead)
+	fact(icBeads, bead)
 	if j.Link.Session != "" {
 		_, label, _ := a.sessionBadge(j.Link.Session)
-		fact("session", label)
+		fact(icSession, label)
 	}
 	if j.Command == "" {
-		fact("command", ansi.Truncate(jobName(j), commandLines*max(w-nameW, 10)-commandLines, "…"))
+		fact("$", ansi.Truncate(jobName(j), commandLines*max(w-nameW, 10)-commandLines, "…"))
 	} else {
-		fact("name", jobName(j))
+		fact(icName, jobName(j))
 		from := len(lines)
-		fact("command", ansi.Truncate(shortHomes(j.Command), recordedLines*max(w-nameW, 10), "…"))
+		fact("$", ansi.Truncate(shortHomes(j.Command), recordedLines*max(w-nameW, 10), "…"))
 		if len(lines) > from+recordedLines {
 			lines = lines[:from+recordedLines]
 			last := &lines[len(lines)-1]
@@ -470,22 +459,22 @@ func (v *jobsView) pane(a *App, w, h int, now time.Time) []string {
 			lines[i].drop = dropCommand
 		}
 	}
-	minor("dir", j.WorkDir)
+	minor(icDir, j.WorkDir)
 	if j.Start.IsZero() {
-		fact("cores", fmt.Sprint(j.Cores))
-		fact("gpu", j.GPU)
+		fact(icCores, fmt.Sprintf("%dc", j.Cores))
+		fact(icGPU, gpuGlyph[j.GPU])
 	}
 	if !j.Eligible.IsZero() {
-		minor("queued", jobSpan(j.QueueTime(now)))
+		minor(icWaitBg, jobSpan(j.QueueTime(now)))
 	}
 	if !j.Start.IsZero() {
-		fact("ran", jobSpan(j.RunTime(now)))
+		fact(icRan, jobSpan(j.RunTime(now)))
 	}
 	if j.Restarts > 0 {
-		minor("requeued", fmt.Sprintf("%d×", j.Restarts))
+		minor("↻", fmt.Sprint(j.Restarts))
 	}
 	if j.State == slurm.Failed {
-		fact("exit", j.ExitCode)
+		fact("✗", j.ExitCode)
 	}
 	if j.Start.IsZero() {
 		return fitPane(lines, w, h)
@@ -505,13 +494,13 @@ func (v *jobsView) pane(a *App, w, h int, now time.Time) []string {
 			lines = append(lines, paneLine{padRight(sDim.Render(f[0]), nameW) + ansi.Truncate(f[1], w-nameW, "…"), drop})
 		}
 	}
-	lines = append(lines, paneLine{"", dropBlank}, paneLine{ruled("output", "", w), dropNever})
+	lines = append(lines, paneLine{"", dropBlank}, paneLine{ruled(icOutput, "", w), dropNever})
 	var out []string
 	switch {
 	case files.id == "":
-		out = []string{sDim.Render("reading…")}
+		out = []string{sDim.Render("…")}
 	case files.tail.Text == "":
-		out = []string{sDim.Render("no output")}
+		out = []string{sDim.Render("∅")}
 	default:
 		out = strings.Split(files.tail.Text, "\n")
 	}

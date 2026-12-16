@@ -76,13 +76,13 @@ func TestBeadDetailJobs(t *testing.T) {
 	show := func() string { return ansi.Strip(a.render()) }
 
 	cmd := open("t-a.1")
-	if out := show(); !strings.Contains(out, "solve") || !strings.Contains(out, "reading accounting") {
+	if out := show(); !strings.Contains(out, "solve") || !strings.Contains(out, "Σ …") {
 		t.Fatalf("before accounting answers the live jobs should show:\n%s", out)
 	}
 	run(a, cmd)
 	out := show()
 	last := 0
-	for _, name := range []string{"▾ Jobs", "solve", "post", "name7", "name6", "name5", "name4", "name3", "9 jobs", "1 failed", "2 cancelled", "12.0 core-h", "2.0 GPU-h", "guessed"} {
+	for _, name := range []string{"▾ Jobs", "solve", "post", "name7", "name6", "name5", "name4", "name3", "Σ 9", "✗ 1", "⊘ 2", "12.0h", "2.0h", "~ "} {
 		at := strings.Index(out, name)
 		if at < last {
 			t.Fatalf("%q missing or out of order in\n%s", name, out)

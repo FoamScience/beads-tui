@@ -13,6 +13,10 @@ var helpSections = []struct {
 }
 
 func (a *App) helpView(h int) string {
+	legend := ""
+	if _, ok := a.views[a.active].(*jobsView); ok {
+		legend = " " + sSection.Render("Job symbols") + "\n\n " + strings.Join(flowChips(a.w-2, jobLegend()...), "\n ") + "\n\n"
+	}
 	var cols []string
 	for _, s := range helpSections {
 		var b strings.Builder
@@ -24,9 +28,9 @@ func (a *App) helpView(h int) string {
 		cols = append(cols, b.String())
 	}
 	if a.w < 100 {
-		return strings.Join(cols, "\n")
+		return legend + strings.Join(cols, "\n")
 	}
-	return joinCols(cols, a.w/len(cols))
+	return legend + joinCols(cols, a.w/len(cols))
 }
 
 func joinCols(cols []string, w int) string {
