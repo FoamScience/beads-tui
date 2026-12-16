@@ -61,7 +61,7 @@ func TestJobsTabShowsTheQueue(t *testing.T) {
 		t.Fatalf("! opened %s, want Jobs", got)
 	}
 	out := ansi.Strip(a.render())
-	for _, want := range []string{"alpha", "beta", "Active child", "unlinked", "solve", "└", "waits for 12 (post)", "37%", "2.0/8.0 GiB"} {
+	for _, want := range []string{"alpha", "beta", "Active child", icUnlinked, "solve", "└", "← 12 (post)", "37%", "2.0/8.0 GiB"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("no %q in\n%s", want, out)
 		}
@@ -112,7 +112,7 @@ func TestJobsTabFoldsAndJumps(t *testing.T) {
 			t.Errorf("%v: enter on a failed job selected %+v", size, r)
 		}
 		out := a.render()
-		if plain := ansi.Strip(out); !strings.Contains(plain, "1 done, 1 failed") {
+		if plain := ansi.Strip(out); !strings.Contains(plain, "✓ 1  ✗ 1") {
 			t.Errorf("%v: no fold line in\n%s", size, plain)
 		}
 		if lines := strings.Split(out, "\n"); len(lines) != size[1] {
@@ -195,7 +195,7 @@ func TestJobsTabWithoutSlurmAnswers(t *testing.T) {
 	a := jobsApp(t, 80, 24)
 	pressKeys(a, '!')
 	screen(a, []string{"queue unavailable: squeue cannot", "finished jobs unavailable: sacct cannot", "the queue is unavailable"},
-		[]string{"0 running", "no jobs in the last"})
+		[]string{icWorking + " 0", "no jobs in the last"})
 
 	loaded.jobs.queueAsked, loaded.jobs.historyAsked = time.Time{}, time.Time{}
 	run(loaded, loaded.jobsPoll())
@@ -231,7 +231,7 @@ func TestJobsFailedStrip(t *testing.T) {
 		t.Errorf("strip shows %s, want the 5 newest", got)
 	}
 	out := ansi.Strip(a.render())
-	for _, want := range []string{"+2 more", "0 done, 7 failed, 1 failed as expected"} {
+	for _, want := range []string{"+2", "✗ 7  " + icExpected + " 1"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("no %q in\n%s", want, out)
 		}
@@ -244,7 +244,7 @@ func TestJobsFailedStrip(t *testing.T) {
 		t.Errorf("unfolded strip shows %d failures, want 7", n)
 	}
 	v.reveal(a, "1")
-	if out := ansi.Strip(a.render()); !strings.Contains(out, "expected 1m") {
+	if out := ansi.Strip(a.render()); !strings.Contains(out, icExpected+" 1  ") {
 		t.Errorf("the check meant to fail is not marked in the tree\n%s", out)
 	}
 }
@@ -335,7 +335,7 @@ func TestJobsWithRecordedCommand(t *testing.T) {
 	jobFile(t, "1.cmd", strings.Repeat("word ", 20000))
 	a = jobsApp(t, 200, 50)
 	pressKeys(a, '!')
-	if _, pane = split(); strings.Count(pane, "word") > 200 || !strings.Contains(pane, "output") {
+	if _, pane = split(); strings.Count(pane, "word") > 200 || !strings.Contains(pane, icOutput) {
 		t.Errorf("a very long command fills the pane\n%s", pane)
 	}
 }

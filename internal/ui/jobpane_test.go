@@ -70,8 +70,8 @@ func TestJobPane(t *testing.T) {
 	out := a.render()
 	checkSize(t, out, 200, 50)
 	plain := ansi.Strip(out)
-	for _, want := range []string{"1.4/6c↓", "1.4/6c busy", "2 cores would do", "1% of the time", "100 MiB", "peak 2.0 GiB",
-		"30% on average", "peak 3.0 GiB", "█", "step one", " 99%", "step two"} {
+	for _, want := range []string{"1.4/6c↓", icCores + " 1.4/6c", "ø 1.4/6c  ↓ 2c", icWaitBg + " 1%", "100 MiB", "▲ 2.0 GiB",
+		"50%  ø 30%", "▲ 3.0 GiB", "█", "step one", " 99%", "step two"} {
 		if !strings.Contains(plain, want) {
 			t.Errorf("no %q in\n%s", want, plain)
 		}
@@ -80,13 +80,13 @@ func TestJobPane(t *testing.T) {
 		t.Error("control sequences of the output reach the screen")
 	}
 	pressKeys(a, 'j', '\r', 'j')
-	if plain = ansi.Strip(a.render()); !strings.Contains(plain, "2.0/2c↑") || !strings.Contains(plain, "83% of the time") {
+	if plain = ansi.Strip(a.render()); !strings.Contains(plain, "2.0/2c↑") || !strings.Contains(plain, icWaitBg+" 83%") {
 		t.Errorf("finished job not marked as short of cores\n%s", plain)
 	}
 
 	u := &a.jobs.byID["21"].Usage
 	u.Now, u.HasNow = 0.5, true
-	if got := ansi.Strip(a.jobs.laneCores("alpha")); got != "0.5/6c busy" {
+	if got := ansi.Strip(a.jobs.laneCores("alpha")); got != icCores+" 0.5/6c" {
 		t.Errorf("lane shows %q, not the load right now", got)
 	}
 }
@@ -107,7 +107,7 @@ func TestJobPaneKeepsOutputWhenShort(t *testing.T) {
 				t.Errorf("140x%d: no %q in\n%s", h, want, plain)
 			}
 		}
-		if h == 24 && !strings.Contains(plain, "2 cores would do") {
+		if h == 24 && !strings.Contains(plain, "↓ 2c") {
 			t.Errorf("140x24: facts dropped before graphs\n%s", plain)
 		}
 	}
@@ -157,7 +157,7 @@ func TestJobOutputPager(t *testing.T) {
 			return strings.Contains(ansi.Strip(out), s)
 		}
 		pressKeys(a, '!', 'j', '\r')
-		if !shows("step two") || !shows("1.4 of 6") || !shows("2 cores would do") || !shows("30% on average") {
+		if !shows("step two") || !shows("1.4/6c") || !shows("↓ 2c") || !shows("ø 30%") {
 			t.Errorf("%v: enter does not open the output\n%s", size, ansi.Strip(a.render()))
 		}
 		add("followed\n")
@@ -183,7 +183,7 @@ func TestJobOutputPager(t *testing.T) {
 			t.Errorf("%v: output missing after closing and opening it again\n%s", size, out)
 		}
 		drive(a, tea.KeyPressMsg{Code: tea.KeyEscape})
-		if !shows("solve") || !shows("1 running") {
+		if !shows("solve") || !shows(icWorking+" 1") {
 			t.Errorf("%v: esc does not return to the list", size)
 		}
 	}

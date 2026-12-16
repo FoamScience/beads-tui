@@ -164,33 +164,26 @@ func (d *detail) jobs(a *App, is *bd.Issue, w int) string {
 
 func jobTotals(sum slurm.Work, read beadRuns, ok bool) string {
 	if !ok {
-		return sDim.Render("total: reading accounting…")
+		return sDim.Render("Σ …")
 	}
-	n := fmt.Sprintf("%d jobs", sum.Jobs)
-	if sum.Jobs == 1 {
-		n = "1 job"
-	}
-	var bad []string
+	parts := []string{fmt.Sprint(sum.Jobs)}
 	if sum.Failed > 0 {
-		bad = append(bad, sErr.Render(fmt.Sprintf("%d failed", sum.Failed)))
+		parts = append(parts, stateCount(slurm.Failed, sum.Failed))
 	}
 	if sum.Cancelled > 0 {
-		bad = append(bad, sWarn.Render(fmt.Sprintf("%d cancelled", sum.Cancelled)))
+		parts = append(parts, stateCount(slurm.Cancelled, sum.Cancelled))
 	}
-	if len(bad) > 0 {
-		n += " (" + strings.Join(bad, ", ") + ")"
-	}
-	parts := []string{n, hours(sum.CoreTime) + " core-h"}
+	parts = append(parts, sDim.Render(icCores)+" "+hours(sum.CoreTime)+"h")
 	if sum.GPUTime > 0 {
-		parts = append(parts, hours(sum.GPUTime)+" GPU-h")
+		parts = append(parts, sDim.Render(icGPU)+" "+hours(sum.GPUTime)+"h")
 	}
 	if sum.Guessed > 0 {
-		parts = append(parts, sDim.Render(fmt.Sprintf("~%d guessed", sum.Guessed)))
+		parts = append(parts, sDim.Render(fmt.Sprintf("~ %d", sum.Guessed)))
 	}
 	if read.err != nil {
 		parts = append(parts, sErr.Render("last 24 h only: "+read.err.Error()))
 	}
-	return sDim.Render("total ") + strings.Join(parts, sDim.Render(" · "))
+	return sDim.Render("Σ ") + strings.Join(parts, "  ")
 }
 
 func hours(d time.Duration) string {
