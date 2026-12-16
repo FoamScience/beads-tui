@@ -1,5 +1,5 @@
 // Package slurm reads the jobs of the local Slurm queue, ties each to the bead it runs for and
-// arranges them by lane, bead and dependency. It never changes a job.
+// arranges them by lane, bead and dependency. Only Cancel changes a job.
 package slurm
 
 import (
@@ -73,6 +73,7 @@ type Job struct {
 	Restarts int
 	ExitCode string
 	Deps     []string // ids of the jobs it still waits on
+	NeedsOK  []string // those of them that must succeed
 	Link     Link
 	Usage    Usage
 }

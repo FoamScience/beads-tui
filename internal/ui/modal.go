@@ -31,6 +31,11 @@ type modal struct {
 	onToggle func()
 	onSubmit func(values []string) tea.Cmd
 
+	list   []string // of a confirm: scrolls when longer than the box, and takes no yes before all of it was shown
+	scroll int
+	page   int // lines of the list in view
+	shown  int // lines shown so far, from the first on
+
 	wantsIndex bool // keeps the background search index build going while open
 }
 
@@ -95,7 +100,18 @@ func (m *modal) update(msg tea.KeyPressMsg) (bool, tea.Cmd) {
 	k := msg.String()
 	if m.confirm {
 		switch k {
+		case "j", "down":
+			m.scroll++
+		case "k", "up":
+			m.scroll = max(m.scroll-1, 0)
+		case "pgdown", "ctrl+d", "space":
+			m.scroll += m.page
+		case "pgup", "ctrl+u":
+			m.scroll = max(m.scroll-m.page, 0)
 		case "y", "Y", "enter":
+			if m.shown < len(m.list) {
+				return false, nil
+			}
 			return true, m.onSubmit(nil)
 		case "n", "N", "esc", "q":
 			return true, nil
@@ -163,6 +179,20 @@ func (m *modal) forward(msg tea.Msg) tea.Cmd {
 	return cmd
 }
 
+func (m *modal) listView(w, h int) string {
+	m.page = h
+	m.scroll = clamp(m.scroll, 0, max(len(m.list)-h, 0))
+	end := min(m.scroll+h, len(m.list))
+	if m.scroll <= m.shown {
+		m.shown = max(m.shown, end)
+	}
+	var out []string
+	for _, l := range m.list[m.scroll:end] {
+		out = append(out, ansi.Truncate(l, w, "…"))
+	}
+	return strings.Join(out, "\n")
+}
+
 func (m *modal) view(w, h int) string {
 	bw := min(max(w*2/3, 40), 90)
 	inner := bw - 4
@@ -172,8 +202,20 @@ func (m *modal) view(w, h int) string {
 	if m.body != nil {
 		b.WriteString(m.body(inner, max(h-8, 3)) + "\n\n")
 	}
+	if len(m.list) > 0 {
+		b.WriteString(m.listView(inner, max(h-6, 1)) + "\n\n")
+	}
 	if m.confirm {
-		b.WriteString(sKey.Render("y") + " yes   " + sKey.Render("n") + " no")
+		if m.shown >= len(m.list) {
+			b.WriteString(sKey.Render("y") + " yes   ")
+		}
+		b.WriteString(sKey.Render("n") + " no")
+		switch {
+		case m.shown < len(m.list):
+			b.WriteString("   " + sKey.Render("j/k") + " scroll to the end for yes")
+		case m.page < len(m.list):
+			b.WriteString("   " + sKey.Render("j/k") + " scroll")
+		}
 	} else {
 		m.input.SetWidth(inner - 3)
 		b.WriteString(m.input.View())

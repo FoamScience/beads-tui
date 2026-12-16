@@ -290,7 +290,7 @@ func (v *jobsView) Update(a *App, k tea.KeyPressMsg) (bool, tea.Cmd) {
 	case "w":
 		return true, v.jumpToWaited(a, r)
 	default:
-		return false, nil
+		return a.jobAction(r.job, k.String())
 	}
 	return true, v.loadFiles(a)
 }
@@ -342,7 +342,7 @@ func (v *jobsView) Hints() []string {
 	if v.out.id != "" {
 		return []string{"hjkl wbe {} gg move", "G follow", "/ n N search", "esc back"}
 	}
-	return []string{"enter output, unfold", "w waited-on job", "[/] lane", "r reload"}
+	return []string{"enter output, unfold", "B bead", "R agent", "X cancel", "w waited-on job", "[/] lane", "r reload"}
 }
 
 func jobStyle(s slurm.State) lipgloss.Style {
