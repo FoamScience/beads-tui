@@ -242,9 +242,9 @@ func TestParseQueue(t *testing.T) {
 func TestParseHistory(t *testing.T) {
 	line := func(f ...string) string { return strings.Join(f, fieldSep) + "\n" }
 	jobs := parseHistory(
-		line("1", "l", "TIMEOUT", "100", "100", "110", "170", "2", "2", "cpu=2,gres/gpu=1", "0:0", "0", "/w", "run a") + "\n  rest of the name\n" +
-			line("2", "l", "CANCELLED by 1000", "100", "Unknown", "None", "130", "4", "0", "cpu=4", "0:0", "0", "/w", "b") +
-			line("3", "l", "RUNNING", "100", "100", "110", "Unknown", "1", "1", "cpu=1", "0:0", "0", "/w", "c"))
+		line("1", "l", "TIMEOUT", "100", "100", "110", "170", "2", "2", "cpu=2,gres/gpu=1", "0:0", "0", "/w", "run a")+"\n  rest of the name\n"+
+			line("2", "l", "CANCELLED by 1000", "100", "Unknown", "None", "130", "4", "0", "cpu=4", "0:0", "0", "/w", "b")+
+			line("3", "l", "RUNNING", "100", "100", "110", "Unknown", "1", "1", "cpu=1", "0:0", "0", "/w", "c"), true)
 	if len(jobs) != 2 {
 		t.Fatalf("%d jobs, want the 2 finished ones: %+v", len(jobs), jobs)
 	}
@@ -257,6 +257,32 @@ func TestParseHistory(t *testing.T) {
 	}
 	if j := jobs[1]; j.State != Cancelled || j.Cores != 4 || j.RunTime(t0) != 0 || j.QueueTime(t0) != 0 {
 		t.Errorf("job cancelled before it started %+v", j)
+	}
+}
+
+// Slurm 23.11 has no Restarts field: the first read retries without it and later ones do not ask again.
+func TestHistoryWithoutRestarts(t *testing.T) {
+	dir := t.TempDir()
+	calls := filepath.Join(dir, "calls")
+	line := strings.Join([]string{"1", "l", "COMPLETED", "100", "100", "110", "170", "2", "2", "cpu=2", "0:0", "/w", "run a"}, fieldSep)
+	script := "#!/bin/sh\necho x >> " + calls + "\ncase \"$*\" in *Restarts*) echo 'sacct: error: Invalid field requested: \"Restarts\"' >&2; exit 1;; esac\nprintf '%s\\n' '" + line + "'\n"
+	if err := os.WriteFile(filepath.Join(dir, "sacct"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir)
+	noRestarts.Store(false)
+	t.Cleanup(func() { noRestarts.Store(false) })
+	for range 2 {
+		jobs, err := History()
+		if err != nil || len(jobs) != 1 {
+			t.Fatalf("jobs %+v, error %v, want one job", jobs, err)
+		}
+		if j := jobs[0]; j.WorkDir != "/w" || j.Name != "run a" || j.ExitCode != "0:0" || j.Restarts != 0 {
+			t.Errorf("job %+v", j)
+		}
+	}
+	if b, _ := os.ReadFile(calls); strings.Count(string(b), "x") != 3 {
+		t.Errorf("%d sacct calls, want 3", strings.Count(string(b), "x"))
 	}
 }
 
