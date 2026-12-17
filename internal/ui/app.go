@@ -142,6 +142,7 @@ func New(client bd.Client) *App {
 		a.jobs = &jobStore{}
 		a.views = append(a.views, newJobs())
 	}
+	a.views = append(a.views, newTopics())
 	a.loadGoals()
 	if cached := loadCache(client.Dir); len(cached) > 0 {
 		a.issues = cached
@@ -153,6 +154,9 @@ func New(client bd.Client) *App {
 
 func (a *App) Init() tea.Cmd {
 	cmds := []tea.Cmd{a.load(), tick(), tea.RequestBackgroundColor, a.herdrPoll()}
+	if err := a.topics().loadErr; err != nil {
+		cmds = append(cmds, flashErr(fmt.Errorf("topics: %w", err)))
+	}
 	if a.goalsErr != nil {
 		cmds = append(cmds, flashErr(fmt.Errorf("goals: %w", a.goalsErr)))
 	}
@@ -232,6 +236,7 @@ func (a *App) handle(msg tea.Msg) (tea.Model, tea.Cmd) {
 			if a.modal != nil && a.modal.rank != nil {
 				a.modal.filter()
 			}
+			return a, a.topics().match(a)
 		}
 		return a, nil
 	case tea.WindowSizeMsg:
@@ -328,6 +333,7 @@ func (a *App) handle(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if msg.err == nil {
 			a.herdr = msg.panes
 		}
+		a.topics().Rebuild(a)
 		a.views[a.viewIndex("Activity")].Rebuild(a)
 		return a, tea.Batch(a.nameEndedSessions(), a.pulseScan(), loadLanes)
 	case pulseMsg:
@@ -584,6 +590,8 @@ func (a *App) key(msg tea.KeyPressMsg) tea.Cmd {
 			return flash("no Slurm queue on this machine")
 		}
 		return a.switchTo(a.viewIndex("Jobs"))
+	case "#":
+		return a.switchTo(a.viewIndex("Topics"))
 	case "space":
 		if is := a.selected(); is != nil {
 			if a.marks[is.ID] {
@@ -660,11 +668,7 @@ func (a *App) toggleCollapse() {
 }
 
 func (a *App) searchModal() *modal {
-	opts := make([]option, 0, len(a.snap.Issues))
-	for _, is := range a.snap.Issues {
-		opts = append(opts, option{value: is.ID, label: fmt.Sprintf("%s %s  %s  %s", statusGlyph[is.Status], a.shortID(is.ID), is.Title, strings.Join(is.Labels, " "))})
-	}
-	m := newPicker("", opts, func(id string) tea.Cmd {
+	return a.issuePicker("Search issues", func(id string) tea.Cmd {
 		a.override, a.history = a.snap.ByID[id], nil
 		if a.override == nil {
 			return nil
@@ -672,6 +676,15 @@ func (a *App) searchModal() *modal {
 		a.focusDetail = true
 		return a.detail.loadComments(a, a.override)
 	})
+}
+
+// issuePicker ranks every issue against what is typed and hands the picked id to onPick.
+func (a *App) issuePicker(title string, onPick func(string) tea.Cmd) *modal {
+	opts := make([]option, 0, len(a.snap.Issues))
+	for _, is := range a.snap.Issues {
+		opts = append(opts, option{value: is.ID, label: fmt.Sprintf("%s %s  %s  %s", statusGlyph[is.Status], a.shortID(is.ID), is.Title, strings.Join(is.Labels, " "))})
+	}
+	m := newPicker("", opts, onPick)
 	m.input.Placeholder = "id, title, label or words from the body"
 	m.wantsIndex = true
 	// bound here: a reload while the modal is open swaps the snapshot and clears a.search;
@@ -681,9 +694,9 @@ func (a *App) searchModal() *modal {
 	wide := a.machineFilter() == allMachines
 	scope := func() {
 		if wide {
-			m.title, m.toggle = "Search issues on all machines", "this machine filter"
+			m.title, m.toggle = title+" on all machines", "this machine filter"
 		} else {
-			m.title, m.toggle = "Search issues on "+machineHint(a), "all machines"
+			m.title, m.toggle = title+" on "+machineHint(a), "all machines"
 		}
 		if index == nil {
 			m.title += sDim.Render("  indexing…")
@@ -798,12 +811,12 @@ func (a *App) header() string {
 var tabIcons = map[string]string{
 	"Now": "\uf0e7", "Activity": "\uf1da", "Inbox": "\uf01c", "Backlog": "\uf0ae", "Memories": "\uf0eb",
 	"Milestones": "\uf024", "Workflows": "\uf0c3", "Graph": "\uf126", "Triage": "\uf0b0", "Live": "\uf02d", "Goals": "\uf140",
-	"Jobs": "\uf085",
+	"Jobs": "\uf085", "Topics": "\uf0ca",
 }
 
 var superscript = strings.NewReplacer("0", "⁰", "1", "¹", "2", "²", "3", "³", "4", "⁴", "5", "⁵", "6", "⁶", "7", "⁷", "8", "⁸", "9", "⁹")
 
-// tabLabel is the view's icon with its key as a superscript; the tenth tab answers to 0, Goals to @, Jobs to !.
+// tabLabel is the view's icon with its key as a superscript; the tenth tab answers to 0, Goals to @, Jobs to !, Topics to #.
 func tabLabel(i int, v View) string {
 	key := superscript.Replace(fmt.Sprint((i + 1) % 10))
 	switch v.(type) {
@@ -811,6 +824,8 @@ func tabLabel(i int, v View) string {
 		key = "@"
 	case *jobsView:
 		key = "!"
+	case *topicsView:
+		key = "#"
 	}
 	return tabIcons[v.Name()] + key
 }
@@ -857,17 +872,20 @@ func (a *App) footer() string {
 		hints = append(hints, "hjkl wbe {} gg G move", "/ n N search", "tab links", "enter open", "i note", "t label", "= est", "s status", "c close", "esc back")
 	} else {
 		switch a.views[a.active].(type) {
-		case *memoriesView, *jobsView:
+		case *memoriesView, *jobsView, *topicsView:
 		default:
 			hints = append(hints, "enter detail")
 		}
 		hints = append(hints, a.views[a.active].Hints()...)
 		switch a.views[a.active].(type) {
-		case *workflowsView, *memoriesView, *jobsView:
+		case *workflowsView, *memoriesView, *jobsView, *topicsView:
 		default:
 			hints = append(hints, "s status", "n note", "c close")
 		}
-		hints = append(hints, "/ search", "? keys")
+		if _, ok := a.views[a.active].(*topicsView); !ok {
+			hints = append(hints, "/ search")
+		}
+		hints = append(hints, "? keys")
 	}
 	return " " + ansi.Truncate(renderHints(hints), a.w-2, "…")
 }

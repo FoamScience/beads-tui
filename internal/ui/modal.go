@@ -242,7 +242,7 @@ func (m *modal) view(w, h int) string {
 				}
 				b.WriteString("\n" + prefix + line)
 			}
-			if len(m.visible) == 0 {
+			if len(m.visible) == 0 && m.input.Value() != "" {
 				b.WriteString("\n" + sDim.Render("  no match, enter uses the typed value"))
 			}
 			hint := "enter pick · esc cancel"

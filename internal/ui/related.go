@@ -74,7 +74,7 @@ func (a *App) indexCmd() tea.Cmd {
 func (a *App) backgroundCmd() tea.Cmd {
 	want := a.relatedWanted()
 	if a.search == nil {
-		if want != nil || a.modal != nil && a.modal.wantsIndex {
+		if want != nil || a.modal != nil && a.modal.wantsIndex || a.topics().toMatch != nil {
 			return a.indexCmd()
 		}
 		return nil

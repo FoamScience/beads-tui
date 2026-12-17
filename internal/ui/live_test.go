@@ -51,7 +51,7 @@ func run(a *App, cmd tea.Cmd) {
 		return
 	}
 	switch m := cmd().(type) {
-	case nil, tickMsg:
+	case nil, tickMsg, topicSpinMsg:
 	case tea.BatchMsg:
 		for _, c := range m {
 			run(a, c)
