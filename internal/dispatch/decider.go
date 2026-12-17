@@ -3,6 +3,7 @@ package dispatch
 import (
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"os/exec"
 	"strings"
@@ -103,8 +104,8 @@ func ParseVerdicts(c *Config, asked []*bd.Issue, out string) []Verdict {
 	return vs
 }
 
-// askDecider runs the model with no tools, hooks, MCP servers or saved session.
-func askDecider(model, prompt string) (string, error) {
+// Ask runs the model with no tools, hooks, MCP servers or saved session.
+func Ask(model, prompt string) (string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "claude", "-p", "--model", model, "--tools", "", "--no-session-persistence",
@@ -112,7 +113,15 @@ func askDecider(model, prompt string) (string, error) {
 	cmd.Stdin = strings.NewReader(prompt)
 	out, err := cmd.Output()
 	if err != nil {
-		return "", fmt.Errorf("decider %s: %w", model, err)
+		said := string(out) // claude -p reports usage limits and login problems on stdout
+		var exit *exec.ExitError
+		if errors.As(err, &exit) {
+			said += " " + string(exit.Stderr)
+		}
+		if said = strings.Join(strings.Fields(said), " "); said != "" {
+			return "", fmt.Errorf("claude %s: %w: %.200s", model, err, said)
+		}
+		return "", fmt.Errorf("claude %s: %w", model, err)
 	}
 	return string(out), nil
 }

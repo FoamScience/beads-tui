@@ -169,7 +169,7 @@ func (e *Engine) route(cfg *Config, ask []*bd.Issue, logf func(string, ...any)) 
 	for _, is := range ask {
 		e.tried[is.ID] = true
 	}
-	out, err := askDecider(cfg.Decider.Model, DeciderPrompt(cfg, e.snap, ask))
+	out, err := Ask(cfg.Decider.Model, DeciderPrompt(cfg, e.snap, ask))
 	if err != nil {
 		logf("%v; %d beads stay unrouted until bt dispatch restarts", err, len(ask))
 		return

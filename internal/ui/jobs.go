@@ -8,7 +8,7 @@ import (
 )
 
 const (
-	queueEvery    = 3 * time.Second  // squeue, while the Jobs tab is open or a session waits on a job
+	queueEvery    = 3 * time.Second  // squeue, while the Jobs or Topics tab is open or a session waits on a job
 	historyEvery  = 30 * time.Second // sacct, while the Jobs tab is open
 	jobsHiddenGap = 3 * time.Minute  // both, otherwise
 )
@@ -56,7 +56,7 @@ func (a *App) jobsPoll() tea.Cmd {
 	}
 	qEvery, hEvery := jobsHiddenGap, jobsHiddenGap
 	open := a.views[a.active].Name() == "Jobs"
-	if open || a.showsLiveJob() {
+	if open || a.views[a.active].Name() == "Topics" || a.showsLiveJob() {
 		qEvery, hEvery = queueEvery, historyEvery
 	} else if a.awaitsJobs() {
 		qEvery = queueEvery
@@ -137,6 +137,7 @@ func (a *App) jobsRead(m jobsMsg) tea.Cmd {
 		return nil
 	}
 	a.views[a.viewIndex("Jobs")].Rebuild(a)
+	a.topics().Rebuild(a)
 	return nil
 }
 
