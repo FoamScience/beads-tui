@@ -19,7 +19,7 @@ func TestParseTakesAKnownRepoOffTheFront(t *testing.T) {
 		"loop fusion":            {"loop fusion", ""},
 		"particode":              {"particode", ""},
 	} {
-		if got := Parse(typed, repos); got.Name != want[0] || got.Repo != want[1] {
+		if got := Parse(typed, repos, nil); got.Name != want[0] || got.Repo != want[1] {
 			t.Errorf("Parse(%q) = %q in %q, want %q in %q", typed, got.Name, got.Repo, want[0], want[1])
 		}
 	}
@@ -150,7 +150,7 @@ func TestRankLive(t *testing.T) {
 	}
 	s := bd.NewSnapshot(issues)
 	for _, typed := range strings.Split(topics, ";") {
-		tp := Parse(typed, Repos(s))
+		tp := Parse(typed, Repos(s), Lanes(s))
 		pool, start := tp.Pool(s), time.Now()
 		ids, err := Meaning(tp.Name, pool)
 		if err != nil {
@@ -160,5 +160,34 @@ func TestRankLive(t *testing.T) {
 		for _, c := range Join(pool, nil, ids) {
 			t.Logf("   %-18s %-11s %.100s", c.ID, c.status, c.title)
 		}
+	}
+}
+
+func TestLaneTopicFollowsTheLaneNamedNextToLane(t *testing.T) {
+	lanes := []string{"bugs", "particode"}
+	for typed, want := range map[string]string{"what bugs lane is up to now": "bugs", "lane particode?": "particode", "bugs in the soil": "", "the lane of nobody": ""} {
+		if got := Parse(typed, nil, lanes).Lane; got != want {
+			t.Errorf("Parse(%q).Lane = %q, want %q", typed, got, want)
+		}
+	}
+	closed := time.Now().Add(-time.Hour)
+	old := time.Now().Add(-2 * Recent)
+	s := bd.NewSnapshot([]bd.Issue{
+		{ID: "t-1", Status: "in_progress", Metadata: []byte(`{"lane":"bugs"}`)},
+		{ID: "t-2", Status: "in_progress", Labels: []string{"lane:bugs"}},
+		{ID: "t-3", Status: "in_progress", Assignee: "bugs"},
+		{ID: "t-4", Status: "in_progress", Assignee: "else"},
+		{ID: "t-5", Status: "closed", Assignee: "bugs", ClosedAt: &closed},
+		{ID: "t-6", Status: "closed", Assignee: "bugs", ClosedAt: &old},
+	})
+	if got := Lanes(s); !slices.Equal(got, []string{"bugs"}) {
+		t.Errorf("lanes %v", got)
+	}
+	tp := &Topic{Lane: "bugs", Dropped: []string{"t-2"}, Added: []string{"t-4"}}
+	if got := tp.LaneBeads(s); !slices.Equal(got, []string{"t-1", "t-3", "t-4"}) {
+		t.Errorf("lane beads %v", got)
+	}
+	if !ClosedLately(s.ByID["t-5"], "bugs", time.Now()) || ClosedLately(s.ByID["t-6"], "bugs", time.Now()) {
+		t.Error("closed lately is off")
 	}
 }

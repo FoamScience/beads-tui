@@ -84,7 +84,7 @@ var (
 )
 
 func newTopics() *topicsView {
-	v := &topicsView{failed: map[*topic.Topic]error{}}
+	v := &topicsView{at: -1, failed: map[*topic.Topic]error{}} // none shown until the user picks one
 	v.topics, v.loadErr = topic.Load()
 	return v
 }
@@ -102,15 +102,19 @@ func (v *topicsView) Activate(a *App) tea.Cmd {
 }
 
 func (v *topicsView) topic() *topic.Topic {
-	if len(v.topics) == 0 {
+	if v.at < 0 || len(v.topics) == 0 {
 		return nil
 	}
-	v.at = clamp(v.at, 0, len(v.topics)-1)
+	v.at = min(v.at, len(v.topics)-1)
 	return v.topics[v.at]
 }
 
 // find starts matching a topic to beads, once the search index is there.
 func (v *topicsView) find(a *App, t *topic.Topic) tea.Cmd {
+	if t.Lane != "" {
+		t.Beads = t.LaneBeads(a.snap)
+		return tea.Batch(v.spin(), v.read(a, t))
+	}
 	v.busy, v.toMatch, v.doing = t, t, "finding beads"
 	v.unread = nil
 	delete(v.failed, t)
@@ -313,7 +317,10 @@ func (v *topicsView) Rebuild(a *App) {
 		keep = v.rows[v.cursor].key
 	}
 	v.rows = nil
-	if t := v.topic(); t != nil {
+	if t := v.topic(); t != nil && t.Lane != "" {
+		t.Beads = t.LaneBeads(a.snap)
+		v.buildLane(a, t)
+	} else if t != nil {
 		v.build(a, t)
 	}
 	at := slices.IndexFunc(v.rows, func(r topicRow) bool { return r.key != "" && r.key == keep })
@@ -347,27 +354,43 @@ func (v *topicsView) build(a *App, t *topic.Topic) {
 		v.section("STEPS")
 	}
 	for _, is := range beads {
-		steps := topicSteps(t, is)
-		right := sDim.Render("not read")
-		if len(steps) > 0 {
-			right = fmt.Sprintf("%d/%d", countDone(steps), len(steps))
-		}
-		if v.busy == t && v.unread[is.ID] {
-			right = v.spinner() + " " + right
-		}
-		if bs := a.snap.Blockers(is); len(bs) > 0 && !is.Closed() {
-			right = sErr.Render("blocked by "+a.shortID(bs[0].ID)) + "  " + right
-		}
-		v.rows = append(v.rows, topicRow{key: "bead " + is.ID, issue: is, right: right,
-			text: glyph(a.snap, is) + " " + sBold.Render(a.shortID(is.ID)) + " " + is.Title})
-		if is.Closed() {
-			continue
-		}
-		for i, s := range steps {
-			v.rows = append(v.rows, topicRow{key: fmt.Sprintf("step %s %d", is.ID, i), issue: is, jobs: s.Jobs,
-				text: "    " + stepMark(s.State) + " " + s.Text, right: a.stepProof(s)})
+		v.beadRows(a, t, is, "")
+	}
+	v.watch(a, t)
+	if maybe := a.topicBeads(t.Maybe); len(maybe) > 0 {
+		v.section("MAYBE RELATED, not counted")
+		for _, is := range maybe {
+			v.rows = append(v.rows, topicRow{key: "maybe " + is.ID, issue: is, right: sDim.Render("+ add"),
+				text: glyph(a.snap, is) + " " + sDim.Render(a.shortID(is.ID)) + " " + is.Title})
 		}
 	}
+}
+
+// beadRows are a bead with its count of steps and, while it is open, the steps.
+func (v *topicsView) beadRows(a *App, t *topic.Topic, is *bd.Issue, indent string) {
+	steps := topicSteps(t, is)
+	right := sDim.Render("not read")
+	if len(steps) > 0 {
+		right = fmt.Sprintf("%d/%d steps", countDone(steps), len(steps))
+	}
+	if v.busy == t && v.unread[is.ID] {
+		right = v.spinner() + " " + right
+	}
+	if bs := a.snap.Blockers(is); len(bs) > 0 && !is.Closed() {
+		right = sErr.Render("blocked by "+a.shortID(bs[0].ID)) + "  " + right
+	}
+	v.rows = append(v.rows, topicRow{key: "bead " + is.ID, issue: is, right: right,
+		text: indent + glyph(a.snap, is) + " " + sBold.Render(a.shortID(is.ID)) + " " + is.Title})
+	if is.Closed() {
+		return
+	}
+	for i, s := range steps {
+		v.rows = append(v.rows, topicRow{key: fmt.Sprintf("step %s %d", is.ID, i), issue: is, jobs: s.Jobs,
+			text: indent + "    " + stepMark(s.State) + " " + s.Text, right: a.stepProof(s)})
+	}
+}
+
+func (v *topicsView) watch(a *App, t *topic.Topic) {
 	watch := slices.DeleteFunc(slices.Clone(t.Watch), func(w string) bool {
 		id, _, _ := strings.Cut(w, ": ")
 		is := a.snap.ByID[id]
@@ -377,13 +400,6 @@ func (v *topicsView) build(a *App, t *topic.Topic) {
 		v.section("WATCH")
 		for _, w := range watch {
 			v.rows = append(v.rows, topicRow{key: "watch " + w, text: sWarn.Render(icBlocked) + " " + strings.TrimPrefix(w, a.prefix)})
-		}
-	}
-	if maybe := a.topicBeads(t.Maybe); len(maybe) > 0 {
-		v.section("MAYBE RELATED, not counted")
-		for _, is := range maybe {
-			v.rows = append(v.rows, topicRow{key: "maybe " + is.ID, issue: is, right: sDim.Render("+ add"),
-				text: glyph(a.snap, is) + " " + sDim.Render(a.shortID(is.ID)) + " " + is.Title})
 		}
 	}
 }
@@ -556,16 +572,16 @@ func (v *topicsView) Update(a *App, k tea.KeyPressMsg) (bool, tea.Cmd) {
 	case "/":
 		return true, v.ask(a)
 	case "[", "]":
-		if n := len(v.topics); n > 1 {
+		if n := len(v.topics); n > 0 {
 			d := 1
 			if key == "[" {
 				d = n - 1
 			}
-			v.show(a, (v.at+d)%n)
+			v.show(a, (max(v.at, 0)+d)%n)
 		}
 	case "r", "p", "+", "-", "s", "D":
 		if t == nil {
-			return true, flash("no topic yet, / starts one")
+			return true, flash("no topic shown, / picks or starts one")
 		}
 		return true, v.change(a, t, r, key)
 	case "J":
@@ -646,7 +662,7 @@ func (v *topicsView) summary(a *App, t *topic.Topic) string {
 }
 
 func (v *topicsView) start(a *App, typed string) tea.Cmd {
-	t := topic.Parse(typed, topic.Repos(a.snap))
+	t := topic.Parse(typed, topic.Repos(a.snap), topic.Lanes(a.snap))
 	if i := slices.IndexFunc(v.topics, func(o *topic.Topic) bool { return strings.EqualFold(o.Typed(), t.Typed()) }); i >= 0 {
 		v.show(a, i)
 		return nil
@@ -708,7 +724,7 @@ func (v *topicsView) change(a *App, t *topic.Topic, r topicRow, key string) tea.
 	case "D":
 		a.modal = newConfirm("Forget the topic "+t.Name+"? Its beads stay as they are.", func() tea.Cmd {
 			v.topics = slices.DeleteFunc(v.topics, func(o *topic.Topic) bool { return o == t })
-			v.show(a, 0)
+			v.show(a, -1)
 			return v.keep(t)
 		})
 	}
@@ -734,6 +750,9 @@ func (v *topicsView) chips(a *App, t *topic.Topic) []string {
 	}
 	if t.Repo != "" {
 		out = append(out, sDim.Render(icDir)+" "+t.Repo)
+	}
+	if t.Lane != "" {
+		out = append(out, sDim.Render(icLane)+" "+t.Lane)
 	}
 	beads := a.topicBeads(t.Beads)
 	var done, total, closed, working, running, waiting, changed int
@@ -761,9 +780,24 @@ func (v *topicsView) chips(a *App, t *topic.Topic) []string {
 	if total > 0 {
 		out = append(out, fmt.Sprintf("%s %d/%d steps", progressBar(done, total, topicBarW), done, total))
 	}
+	if len(beads) > 0 && t.Lane == "" {
+		out = append(out, fmt.Sprintf("%s %d/%d closed", sDim.Render(icBeads), closed, len(beads)))
+	}
 	if len(beads) > 0 {
-		out = append(out, fmt.Sprintf("%s %d/%d closed", sDim.Render(icBeads), closed, len(beads)),
+		out = append(out,
 			sWarn.Render(icWorking)+fmt.Sprintf(" %d working", working))
+	}
+	if t.Lane != "" {
+		recent, open, now := 0, 0, time.Now()
+		for _, is := range a.snap.Issues {
+			switch {
+			case topic.ClosedLately(is, t.Lane, now):
+				recent++
+			case is.Status == "open" && topic.InLane(is, t.Lane):
+				open++
+			}
+		}
+		out = append(out, sOK.Render("✓")+fmt.Sprintf(" %d closed in %s", recent, age(now.Add(-topic.Recent))), fmt.Sprintf("○ %d open", open))
 	}
 	if running+waiting > 0 {
 		out = append(out, sDim.Render(tabIcons["Jobs"])+" "+stateCount(slurm.Running, running)+" "+stateCount(slurm.Pending, waiting))
@@ -789,7 +823,11 @@ func (v *topicsView) chips(a *App, t *topic.Topic) []string {
 func (v *topicsView) Render(a *App, w, h int) string {
 	t := v.topic()
 	if t == nil {
-		return "\n" + ansi.Truncate(sDim.Render("  no topic yet: / and type one, e.g. particode neighbour-loop fusion"), w, "…")
+		text := "  no topic yet: / and type one, e.g. particode neighbour-loop fusion, or what bugs lane is up to now"
+		if n := len(v.topics); n > 0 {
+			text = fmt.Sprintf("  no topic shown: / picks one of %d or starts a new one, [/] steps through them", n)
+		}
+		return "\n" + ansi.Truncate(sDim.Render(text), w, "…")
 	}
 	top := cards(w, 4, card{sBold.Render(t.Name), v.chips(a, t)})
 	if err := v.failed[t]; err != nil {
