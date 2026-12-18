@@ -38,6 +38,7 @@ type Step struct {
 type Topic struct {
 	Name    string            `json:"name"`
 	Repo    string            `json:"repo,omitempty"`
+	Lane    string            `json:"lane,omitempty"` // beads come from the lane, not from matching
 	Beads   []string          `json:"beads"`
 	Added   []string          `json:"added,omitempty"`   // by hand; another repo keeps them
 	Dropped []string          `json:"dropped,omitempty"` // by hand; matching again leaves them out
@@ -117,9 +118,12 @@ func Repos(s *bd.Snapshot) []string {
 	return slices.Compact(out)
 }
 
-// Parse splits a repo off the front of what the user typed, when the first word names one.
-func Parse(typed string, repos []string) *Topic {
+// Parse reads a lane topic when the text names a lane next to the word lane, else splits a repo off the front of what the user typed, when the first word names one.
+func Parse(typed string, repos, lanes []string) *Topic {
 	typed = strings.Join(strings.Fields(typed), " ")
+	if l := laneIn(typed, lanes); l != "" {
+		return &Topic{Name: typed, Lane: l}
+	}
 	first, rest, ok := strings.Cut(typed, " ")
 	for _, r := range repos {
 		if ok && strings.EqualFold(r, first) {

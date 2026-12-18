@@ -106,6 +106,9 @@ func TestSlashListsTopicsAndTakesANewOne(t *testing.T) {
 	v := a.topics()
 	v.topics = []*topic.Topic{{Name: "first thing", Repo: "alpha", Saved: true}, {Name: "second thing"}}
 	enter := tea.KeyPressMsg{Code: tea.KeyEnter}
+	if out := ansi.Strip(a.render()); !strings.Contains(out, "no topic shown: / picks one of 2") || strings.Contains(out, "first thing") {
+		t.Errorf("a topic shows before one was picked:\n%s", out)
+	}
 	typeKeys(a, "/")
 	if out := ansi.Strip(a.render()); !strings.Contains(out, "alpha first thing") || !strings.Contains(out, "second thing") || strings.Contains(out, "+ new topic") {
 		t.Errorf("/ does not list the topics:\n%s", out)
@@ -125,11 +128,44 @@ func TestSlashListsTopicsAndTakesANewOne(t *testing.T) {
 	}
 }
 
+func TestLaneTopicGroupsWorkUnderItsParent(t *testing.T) {
+	a, calls := topicsApp(t, map[string]string{`"id":"t-p.3"`: `{"now":"digging","steps":[{"text":"dig","state":"done"},{"text":"fill","state":"doing"},{"text":"test","state":"left"}]}`})
+	lane := []byte(`{"lane":"bugs"}`)
+	hour, old := time.Now().Add(-time.Hour), time.Now().Add(-10*24*time.Hour)
+	issues := []bd.Issue{
+		{ID: "t-p", Title: "Soil physics", IssueType: "epic", Status: "open"},
+		{ID: "t-p.1", Parent: "t-p", Title: "Spec long ago", Status: "closed", Metadata: lane, ClosedAt: &old},
+		{ID: "t-p.2", Parent: "t-p", Title: "Sandbox lately", Status: "closed", Metadata: lane, ClosedAt: &hour},
+		{ID: "t-p.3", Parent: "t-p", Title: "Ants cope with water", Status: "in_progress", Metadata: lane},
+		{ID: "t-p.4", Parent: "t-p", Title: "Overlays", Status: "open"},
+		{ID: "t-q", Title: "Release", IssueType: "epic", Status: "open"},
+		{ID: "t-q.1", Parent: "t-q", Title: "Godot crash", Status: "closed", Assignee: "bugs", ClosedAt: &hour},
+		{ID: "t-q.2", Parent: "t-q", Title: "Other lane", Status: "in_progress", Metadata: []byte(`{"lane":"ui"}`)},
+	}
+	a.Update(snapshotMsg{Load: bd.Load{Issues: issues, Full: true}, gen: a.gen})
+	typeKeys(a, "/what bugs lane is up to")
+	drive(a, tea.KeyPressMsg{Code: tea.KeyEnter})
+	if tp := a.topics().topic(); tp.Lane != "bugs" || calls.Load() != 1 {
+		t.Fatalf("lane %q after %d model calls, want bugs after one read", tp.Lane, calls.Load())
+	}
+	out := ansi.Strip(a.render())
+	for _, want := range []string{"NOW", "digging", "LARGER WORK", "Soil physics", "2/4 closed", "✓ 1 closed before", "Sandbox lately", "1/3 steps", "fill", "Other lane", "Overlays", "Release", "Godot crash", "2 closed in 3d", "○ 0 open"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("no %q in\n%s", want, out)
+		}
+	}
+	for _, unwanted := range []string{"Spec long ago"} {
+		if strings.Contains(out, unwanted) {
+			t.Errorf("%q shows in\n%s", unwanted, out)
+		}
+	}
+}
+
 func TestTopicSpinsUntilEveryBeadIsRead(t *testing.T) {
 	a, _ := topicsApp(t, nil)
 	v := a.topics()
 	tp := &topic.Topic{Name: "x", Beads: []string{"t-a.1", "t-a.2"}}
-	v.topics = []*topic.Topic{tp}
+	v.topics, v.at = []*topic.Topic{tp}, 0
 	v.read(a, tp)
 	one := ansi.Strip(a.render())
 	a.Update(topicSpinMsg{})
@@ -155,6 +191,7 @@ func TestTopicFitsTerminal(t *testing.T) {
 	v.topics = []*topic.Topic{{Name: strings.Repeat("long name ", 20), Beads: []string{"t-a.1", "t-a.2"}, Maybe: []string{"t-a.3"}, At: time.Now(),
 		Steps: map[string][]topic.Step{"t-a.1": {{Text: strings.Repeat("word ", 40), State: topic.Doing, Evidence: strings.Repeat("e", 50), Jobs: []string{"1", "2", "3"}}}},
 		Watch: []string{strings.Repeat("watch ", 40)}}}
+	v.at = 0
 	v.failed[v.topics[0]] = errors.New(strings.Repeat("broken ", 40))
 	for _, size := range [][2]int{{60, 15}, {120, 40}, {160, 50}} {
 		a.Update(tea.WindowSizeMsg{Width: size[0], Height: size[1]})
