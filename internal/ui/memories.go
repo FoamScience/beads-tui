@@ -158,7 +158,7 @@ func (v *memoriesView) Update(a *App, k tea.KeyPressMsg) (bool, tea.Cmd) {
 		v.cursor = 0
 	case "G", "end":
 		v.cursor = max(len(v.keys)-1, 0)
-	case "f":
+	case "f", "/":
 		a.modal = newPrompt("Filter memories (key or content; empty clears)", v.filter, func(s string) tea.Cmd {
 			v.filter = s
 			v.Rebuild(a)
@@ -245,5 +245,5 @@ func (v *memoriesView) renderList(w, h int) string {
 }
 
 func (v *memoriesView) Hints() []string {
-	return []string{"f filter", "a remember", "A for this machine", "M machine", "D forget", "y yank key", "r reload"}
+	return []string{"f / filter", "a remember", "A for this machine", "M machine", "D forget", "y yank key", "r reload"}
 }
