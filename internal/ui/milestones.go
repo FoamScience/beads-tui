@@ -20,7 +20,7 @@ type milestonesView struct {
 }
 
 func newMilestones() *milestonesView {
-	return &milestonesView{listView: listView{empty: "no milestones: bd create -t milestone, then bd dep add <milestone> <bead> [-t tracks]"}}
+	return &milestonesView{listView: listView{empty: "no milestones for this filter: bd create -t milestone, then bd dep add <milestone> <bead> [-t tracks]"}}
 }
 
 func (v *milestonesView) Name() string { return "Milestones" }
@@ -64,7 +64,7 @@ func closedCount(is []*bd.Issue) int {
 func (v *milestonesView) milestones(a *App) []*bd.Issue {
 	var ms []*bd.Issue
 	for _, is := range a.snap.Issues {
-		if is.IssueType == "milestone" && (v.closed || !is.Closed()) {
+		if is.IssueType == "milestone" && (v.closed || !is.Closed()) && a.machineMatch(is) {
 			ms = append(ms, is)
 		}
 	}
