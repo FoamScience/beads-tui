@@ -804,6 +804,21 @@ func TestGraphWrapsTitlesAndShowsSessions(t *testing.T) {
 	}
 }
 
+func TestSlashFiltersMemories(t *testing.T) {
+	a := New(bd.Client{Dir: t.TempDir()})
+	a.state, a.host = defaultState(), "u-host"
+	a.Update(tea.WindowSizeMsg{Width: 120, Height: 30})
+	a.Update(snapshotMsg{Load: bd.Load{Issues: fixture(), Full: true}})
+	a.active = a.viewIndex("Memories")
+	a.Update(memDataMsg{mems: map[string]string{"a-key": "first memory", "b-key": "second memory"}})
+	typeKeys(a, "/second")
+	drive(a, tea.KeyPressMsg{Code: tea.KeyEnter})
+	v := a.views[a.active].(*memoriesView)
+	if v.filter != "second" || len(v.keys) != 1 || v.keys[0] != "b-key" {
+		t.Errorf("/ does not filter the memories: filter %q, keys %v", v.filter, v.keys)
+	}
+}
+
 func TestMemoriesTabRenders(t *testing.T) {
 	for _, size := range [][2]int{{60, 15}, {160, 50}} {
 		a := New(bd.Client{Dir: t.TempDir()})
