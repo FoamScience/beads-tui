@@ -338,6 +338,9 @@ func TestEveryTabFollowsMachineFilter(t *testing.T) {
 	issues = append(issues,
 		bd.Issue{ID: "t-o", Title: "Other machine epic", IssueType: "epic", Status: "open", Labels: []string{"machine:other"}, UpdatedAt: time.Now()},
 		bd.Issue{ID: "t-o.1", Parent: "t-o", Title: "Other machine task", IssueType: "task", Status: "in_progress", Labels: []string{"machine:other"}, UpdatedAt: time.Now().Add(-100 * time.Hour)},
+		bd.Issue{ID: "t-o-m", Title: "Other machine milestone", IssueType: "milestone", Status: "open", Labels: []string{"machine:other"}, UpdatedAt: time.Now()},
+		bd.Issue{ID: "t-m", Title: "This machine milestone", IssueType: "milestone", Status: "open", Labels: []string{"machine:u-host"}, UpdatedAt: time.Now()},
+		bd.Issue{ID: "t-m2", Title: "Unlabelled milestone", IssueType: "milestone", Status: "open", UpdatedAt: time.Now()},
 	)
 	a.Update(snapshotMsg{Load: bd.Load{Issues: issues, Full: true}, gen: a.gen})
 	for _, name := range []string{"Now", "Backlog", "Triage", "Activity", "Inbox", "Milestones"} {
@@ -364,8 +367,23 @@ func TestEveryTabFollowsMachineFilter(t *testing.T) {
 	if !found {
 		t.Error("unlabelled bead missing from Activity")
 	}
+	milestones := func() string {
+		var ids []string
+		for _, r := range rowsOf(a.views[a.viewIndex("Milestones")]) {
+			if r.issue != nil {
+				ids = append(ids, r.issue.ID)
+			}
+		}
+		return strings.Join(ids, " ")
+	}
+	if got := milestones(); got != "t-m t-m2" {
+		t.Errorf("this machine: milestones %q, want t-m t-m2", got)
+	}
 	a.state.Machine = allMachines
 	a.rebuild()
+	if got := milestones(); got != "t-m t-m2 t-o-m" {
+		t.Errorf("all machines: milestones %q, want t-m t-m2 t-o-m", got)
+	}
 	found = false
 	for _, r := range rowsOf(a.views[a.viewIndex("Triage")]) {
 		if r.issue != nil && r.issue.ID == "t-o.1" {
